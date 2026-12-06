@@ -57,6 +57,7 @@ class PromptProfiler(ProfilingModule):
                 intent_flags={"stays_request": is_stays_request, "has_budget": False, "has_dates": False},
             )
         else:
+            origin = parsed_json.get("origin")
             destination = parsed_json.get("destination")
             days = parsed_json.get("days") or 3
             budget = parsed_json.get("budget")
@@ -66,7 +67,15 @@ class PromptProfiler(ProfilingModule):
             budget_usd = int(budget) if budget is not None else None
             
             interests = parsed_json.get("interests") or []
-            dates = parsed_json.get("dates") or {}
+            raw_dates = parsed_json.get("dates")
+            dates: dict[str, str] = {}
+            if isinstance(raw_dates, dict):
+                depart = raw_dates.get("depart") or raw_dates.get("departure")
+                return_date = raw_dates.get("return") or raw_dates.get("return_date")
+                if isinstance(depart, str) and depart:
+                    dates["depart"] = depart
+                if isinstance(return_date, str) and return_date:
+                    dates["return"] = return_date
             
             intent_flags = {
                 "stays_request": is_stays_request,
@@ -75,7 +84,7 @@ class PromptProfiler(ProfilingModule):
             }
 
             constraints = TripConstraints(
-                origin=None, # Profiler prompt doesn't extract origin explicitly for now, unless added
+                origin=origin,
                 destination=destination,
                 days=days,
                 budget_usd=budget_usd,

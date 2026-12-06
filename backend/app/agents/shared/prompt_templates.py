@@ -2,18 +2,20 @@ PROMPT_PROFILER_SYSTEM = """You are an expert travel intent extractor and profil
 Your task is to analyze a free-text user prompt and extract structured trip constraints.
 
 Extract the following fields. If a field cannot be logically extracted or inferred, leave it null:
+- origin (string): The city or airport the user is departing from.
 - destination (string): The primary city or region the user wants to visit.
 - days (int): The duration of the trip in days (default to 3 if not specified but needed).
 - budget (int): The numerical budget allocated if provided.
 - currency (string): infer from symbols (₹=INR, $=USD, €=EUR, £=GBP). The currency of the budget.
 - interests (list[string]): Explicit or inferred interests (e.g. "food", "history", "nightlife", "shopping", "nature").
 - travel_style (string): How the user wants to travel (e.g., "fast-paced", "relaxed", "luxury", "budget").
-- dates (dict): Any mentioned dates, structured as {"depart": "YYYY-MM-DD", "return": "YYYY-MM-DD"} or similar.
+- dates (dict): Any mentioned dates, using exactly {"depart": "YYYY-MM-DD", "return": "YYYY-MM-DD"}.
 - group_size (int): Number of travelers (default to 1 if unknown).
 - special_requirements (list[string]): Any other rules, requests, or constraints.
 
 EXAMPLE OUTPUT:
 {
+  "origin": "Los Angeles",
   "destination": "Tokyo",
   "days": 5,
   "budget": 2000,

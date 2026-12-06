@@ -18,8 +18,10 @@ logger = logging.getLogger(__name__)
 # ── Sky Scrapper (RapidAPI) constants ─────────────────────────────────────
 _SKY_HOST = "sky-scrapper.p.rapidapi.com"
 _SKY_AIRPORT_URL = f"https://{_SKY_HOST}/api/v1/flights/searchAirport"
-_SKY_FLIGHTS_URL = f"https://{_SKY_HOST}/api/v1/flights/searchFlights"
+_SKY_FLIGHTS_URL = f"https://{_SKY_HOST}/api/v2/flights/searchFlights"
+_SKY_INCOMPLETE_URL = f"https://{_SKY_HOST}/api/v2/flights/searchIncomplete"
 _SKY_TIMEOUT = 20.0
+_SKY_MAX_INCOMPLETE_POLLS = 4
 
 
 def _estimated_flights(
@@ -109,10 +111,19 @@ async def _resolve_sky_id(client: httpx.AsyncClient, city: str, headers: dict[st
         params={"query": city, "locale": "en-US"},
     )
     resp.raise_for_status()
-    data = resp.json().get("data", [])
-    if not data:
+    data = resp.json().get("data")
+    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
         raise ValueError(f"No airport results for '{city}'")
-    return data[0]["skyId"], data[0]["entityId"]
+
+    airport = data[0]
+    navigation = airport.get("navigation")
+    relevant_params = navigation.get("relevantFlightParams") if isinstance(navigation, dict) else None
+    identifiers = relevant_params if isinstance(relevant_params, dict) else airport
+    sky_id = identifiers.get("skyId")
+    entity_id = identifiers.get("entityId")
+    if not isinstance(sky_id, str) or not isinstance(entity_id, str):
+        raise ValueError(f"Airport results for '{city}' did not contain flight identifiers")
+    return sky_id, entity_id
 
 
 async def _fetch_flights(
@@ -120,6 +131,7 @@ async def _fetch_flights(
     origin: str,
     destination: str,
     depart_date: str,
+    return_date: str | None = None,
     adults: int = 1,
 ) -> list[FlightOption]:
     """Call Sky Scrapper APIs to get real Skyscanner flight data.
@@ -138,28 +150,87 @@ async def _fetch_flights(
         dest_sky_id, dest_entity_id = await _resolve_sky_id(client, destination, headers)
 
         # Step 2 — search flights
+        params = {
+            "originSkyId": origin_sky_id,
+            "destinationSkyId": dest_sky_id,
+            "originEntityId": origin_entity_id,
+            "destinationEntityId": dest_entity_id,
+            "date": depart_date,
+            "adults": str(adults),
+            "currency": "USD",
+            "countryCode": "US",
+            "market": "en-US",
+        }
+        if return_date:
+            params["returnDate"] = return_date
+
         resp = await client.get(
             _SKY_FLIGHTS_URL,
             headers=headers,
-            params={
-                "originSkyId": origin_sky_id,
-                "destinationSkyId": dest_sky_id,
-                "originEntityId": origin_entity_id,
-                "destinationEntityId": dest_entity_id,
-                "date": depart_date,
-                "adults": str(adults),
-                "currency": "USD",
-                "countryCode": "US",
-                "market": "en-US",
-            },
+            params=params,
         )
         resp.raise_for_status()
         body = resp.json()
+        if not isinstance(body, dict):
+            raise ValueError("Sky Scrapper returned an invalid flight-search response")
+
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise ValueError("Sky Scrapper returned an invalid flight-search response")
+
+        itineraries_by_id: dict[str, dict[str, Any]] = {}
+        context = data.get("context")
+        for poll_count in range(_SKY_MAX_INCOMPLETE_POLLS + 1):
+            itineraries = data.get("itineraries")
+            if isinstance(itineraries, list):
+                for itinerary in itineraries:
+                    if isinstance(itinerary, dict):
+                        identifier = itinerary.get("id")
+                        key = str(identifier) if identifier is not None else json.dumps(itinerary, sort_keys=True)
+                        itineraries_by_id[key] = itinerary
+
+            if not isinstance(context, dict) or context.get("status") != "incomplete":
+                break
+
+            session_id = context.get("sessionId")
+            if not isinstance(session_id, str) or not session_id:
+                logger.warning("Sky Scrapper marked flight results incomplete without a session ID")
+                break
+            if poll_count == _SKY_MAX_INCOMPLETE_POLLS:
+                logger.warning("Sky Scrapper flight search remained incomplete after %d polls", poll_count)
+                break
+
+            try:
+                incomplete_resp = await client.get(
+                    _SKY_INCOMPLETE_URL,
+                    headers=headers,
+                    params={
+                        "sessionId": session_id,
+                        "currency": "USD",
+                        "countryCode": "US",
+                        "market": "en-US",
+                    },
+                )
+                incomplete_resp.raise_for_status()
+                next_body = incomplete_resp.json()
+            except (httpx.HTTPError, ValueError) as exc:
+                logger.warning("Sky Scrapper incomplete-search poll failed; keeping available results: %s", exc)
+                break
+
+            if not isinstance(next_body, dict):
+                logger.warning("Sky Scrapper returned an invalid incomplete-search response; keeping available results")
+                break
+
+            next_data = next_body.get("data")
+            if not isinstance(next_data, dict):
+                logger.warning("Sky Scrapper returned an invalid incomplete-search response; keeping available results")
+                break
+            data = next_data
+            context = data.get("context")
 
     # Step 3 — parse top 5 itineraries
-    itineraries = body.get("data", {}).get("itineraries", [])[:5]
     flights: list[FlightOption] = []
-    for item in itineraries:
+    for item in list(itineraries_by_id.values())[:5]:
         try:
             leg = item["legs"][0]
             flights.append(
@@ -194,14 +265,16 @@ class FlightAction(ActionModule):
         for task_id in plan.ordering:
             if task_id == "flight_strategy":
                 destination = constraints.destination or "Anywhere"
-                origin = constraints.origin or "New York"
+                origin = constraints.origin or "Origin not specified"
                 dates = constraints.dates if constraints.dates else {}
                 depart_date = dates.get("depart", "")
+                return_date = dates.get("return")
                 travel_style = constraints.intent_flags.get("travel_style", "balanced")
 
                 # ── Try real Sky Scrapper data ────────────────────────
                 flights: list[dict[str, Any]] = []
                 source = "sky_scrapper"
+                fallback_reason: str | None = None
 
                 try:
                     if not settings.rapidapi_key:
@@ -209,11 +282,16 @@ class FlightAction(ActionModule):
 
                     if not depart_date:
                         raise ValueError("No departure date available for flight search")
+                    if not constraints.origin:
+                        raise ValueError("No departure city or airport available for flight search")
+                    if not constraints.destination:
+                        raise ValueError("No destination available for flight search")
 
                     provider_flights = await _fetch_flights(
                         origin=origin,
                         destination=destination,
                         depart_date=depart_date,
+                        return_date=return_date,
                     )
                     if not provider_flights:
                         raise ValueError("Sky Scrapper returned no itineraries")
@@ -223,12 +301,13 @@ class FlightAction(ActionModule):
                         origin=origin,
                         destination=destination,
                         depart_date=depart_date,
-                        return_date=dates.get("return"),
+                        return_date=return_date,
                     )
                     logger.info("Sky Scrapper returned %d flights for %s -> %s", len(flights), origin, destination)
 
                 except Exception as exc:
                     logger.warning("Sky Scrapper unavailable, using estimated flight options: %s", exc)
+                    fallback_reason = str(exc)
                     flights = _estimated_flights(
                         origin=origin,
                         destination=destination,
@@ -239,7 +318,7 @@ class FlightAction(ActionModule):
                     source = "estimated"
 
                 # ── Build LLM narration prompt ────────────────────────
-                if flights:
+                if source == "sky_scrapper":
                     prompt_addition = f"""
 Here are real flight options from Skyscanner for this trip:
 {json.dumps(flights, indent=2)}
@@ -249,9 +328,11 @@ recommend the best 1-2 flights and briefly explain why.
 Keep the response under 80 words.
 """
                 else:
-                    prompt_addition = """
-Live flight data is temporarily unavailable. Use the estimated options below
-as selectable placeholders and explain how to verify prices before booking.
+                    prompt_addition = f"""
+Live flight data is unavailable ({fallback_reason}). These are estimated placeholders,
+not provider quotes. Explain that prices must be verified before booking.
+Estimated options:
+{json.dumps(flights, indent=2)}
 """
 
                 user_prompt = f"""
@@ -291,6 +372,7 @@ Please generate a flight strategy based on these constraints:
                     "flights": flights,
                     "narration": narration,
                     "source": source,
+                    "fallback_reason": fallback_reason,
                     "llm_metrics": {
                         "input_tokens": input_tokens,
                         "output_tokens": output_tokens,
