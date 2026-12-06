@@ -17,8 +17,9 @@ from app.settings import settings
 logger = logging.getLogger(__name__)
 
 # ── Booking.com (RapidAPI) constants ──────────────────────────────────────
-_BOOKING_HOST = "booking-com.p.rapidapi.com"
-_BOOKING_SEARCH_URL = f"https://{_BOOKING_HOST}/v1/hotels/search"
+_BOOKING_HOST = "booking-com15.p.rapidapi.com"
+_BOOKING_LOCATIONS_URL = f"https://{_BOOKING_HOST}/api/v1/hotels/searchDestination"
+_BOOKING_SEARCH_URL = f"https://{_BOOKING_HOST}/api/v1/hotels/searchHotels"
 _BOOKING_TIMEOUT = 20.0
 
 
@@ -131,39 +132,97 @@ async def _fetch_hotels(
     }
 
     async with httpx.AsyncClient(timeout=_BOOKING_TIMEOUT) as client:
+        location_resp = await client.get(
+            _BOOKING_LOCATIONS_URL,
+            headers=headers,
+            params={"query": destination},
+        )
+        location_resp.raise_for_status()
+        location_body = location_resp.json()
+        if not isinstance(location_body, dict) or location_body.get("status") is False:
+            message = location_body.get("message") if isinstance(location_body, dict) else None
+            raise ValueError(f"Booking.com destination lookup failed: {message or 'invalid response'}")
+        locations = location_body.get("data")
+        if not isinstance(locations, list):
+            raise ValueError("Booking.com returned an invalid destination lookup response")
+
+        city = next(
+            (
+                location
+                for location in locations
+                if isinstance(location, dict)
+                and location.get("search_type") == "city"
+                and location.get("dest_id") is not None
+            ),
+            None,
+        )
+        if city is None:
+            raise ValueError(f"Booking.com found no city destination for '{destination}'")
+
         resp = await client.get(
             _BOOKING_SEARCH_URL,
             headers=headers,
             params={
-                "dest_id": destination,
-                "dest_type": "city",
-                "checkin_date": checkin_date,
-                "checkout_date": checkout_date,
-                "adults_number": str(adults),
-                "room_number": "1",
-                "order_by": "popularity",
-                "filter_by_currency": "USD",
-                "page_number": "0",
-                "units": "metric",
-                "locale": "en-us",
+                "dest_id": str(city["dest_id"]),
+                "search_type": str(city["search_type"]),
+                "arrival_date": checkin_date,
+                "departure_date": checkout_date,
+                "adults": str(adults),
+                "room_qty": "1",
+                "currency_code": "USD",
+                "languagecode": "en-us",
             },
         )
         resp.raise_for_status()
         body = resp.json()
 
-    results = body.get("result", [])[:5]
+    if not isinstance(body, dict) or body.get("status") is False:
+        message = body.get("message") if isinstance(body, dict) else None
+        raise ValueError(f"Booking.com hotel search failed: {message or 'invalid response'}")
+    response_data = body.get("data")
+    if not isinstance(response_data, dict):
+        raise ValueError("Booking.com returned an invalid hotel-search response")
+    results = response_data.get("hotels", [])
+    if not isinstance(results, list):
+        raise ValueError("Booking.com returned an invalid hotel list")
+
     hotels: list[HotelOption] = []
-    for h in results:
+    for hotel in results[:5]:
         try:
-            total_price = float(h.get("min_total_price", 0))
+            if not isinstance(hotel, dict):
+                continue
+            property_data = hotel.get("property")
+            property_data = property_data if isinstance(property_data, dict) else {}
+            price_breakdown = property_data.get("priceBreakdown")
+            price_breakdown = price_breakdown if isinstance(price_breakdown, dict) else {}
+            gross_price = price_breakdown.get("grossPrice")
+            gross_price = gross_price if isinstance(gross_price, dict) else {}
+            total_price = float(gross_price.get("value", 0))
+            if total_price <= 0:
+                logger.warning("Skipping Booking.com hotel without a valid total price")
+                continue
+
+            accessibility_label = hotel.get("accessibilityLabel")
+            address = property_data.get("address")
+            if not isinstance(address, str) or not address:
+                address_lines = accessibility_label.splitlines() if isinstance(accessibility_label, str) else []
+                address = address_lines[1] if len(address_lines) > 1 else destination
+
+            hotel_name = property_data.get("name")
+            if not isinstance(hotel_name, str) or not hotel_name:
+                label_lines = accessibility_label.splitlines() if isinstance(accessibility_label, str) else []
+                hotel_name = label_lines[0] if label_lines else f"{destination} hotel"
+
+            review_score = property_data.get("reviewScore")
+            property_class = property_data.get("accuratePropertyClass") or property_data.get("propertyClass") or 0
             hotels.append(
                 HotelOption(
-                    name=h.get("hotel_name", ""),
-                    stars=int(h.get("class", 0)),
-                    review_score=float(h.get("review_score", 0)),
+                    name=hotel_name,
+                    stars=int(property_class),
+                    review_score=float(review_score) if review_score else 0,
                     price_per_night_usd=round(total_price / max(nights, 1), 2),
-                    address=h.get("address", ""),
-                    url=h.get("url", ""),
+                    address=address,
+                    url=str(property_data.get("url") or hotel.get("url") or ""),
                 )
             )
         except (KeyError, TypeError, ValueError) as parse_err:
@@ -200,6 +259,7 @@ class HotelAction(ActionModule):
                 hotels: list[dict[str, Any]] = []
                 nights = nights_fallback
                 source = "booking_com"
+                fallback_reason: str | None = None
 
                 try:
                     if not settings.rapidapi_key:
@@ -207,6 +267,8 @@ class HotelAction(ActionModule):
 
                     if not checkin_date or not checkout_date:
                         raise ValueError("No checkin/checkout dates available for hotel search")
+                    if not constraints.destination:
+                        raise ValueError("No destination available for hotel search")
 
                     provider_hotels, nights = await _fetch_hotels(
                         destination=destination,
@@ -227,6 +289,7 @@ class HotelAction(ActionModule):
 
                 except Exception as exc:
                     logger.warning("Booking.com unavailable, using estimated hotel options: %s", exc)
+                    fallback_reason = str(exc)
                     hotels = _estimated_hotels(
                         destination=destination,
                         checkin_date=checkin_date,
@@ -237,7 +300,7 @@ class HotelAction(ActionModule):
                     source = "estimated"
 
                 # ── Build LLM narration prompt ────────────────────────
-                if hotels:
+                if source == "booking_com":
                     prompt_addition = f"""
 Here are real hotel options from Booking.com for this trip:
 {json.dumps(hotels, indent=2)}
@@ -247,9 +310,11 @@ recommend the best 1-2 hotels and briefly explain why.
 Keep the response under 80 words.
 """
                 else:
-                    prompt_addition = """
-Live hotel data is temporarily unavailable. Use the estimated options below
-as selectable placeholders and explain how to verify rates before booking.
+                    prompt_addition = f"""
+Live hotel data is unavailable ({fallback_reason}). These are estimated placeholders,
+not provider quotes. Explain that rates must be verified before booking.
+Estimated options:
+{json.dumps(hotels, indent=2)}
 """
 
                 user_prompt = f"""
@@ -291,6 +356,7 @@ Please generate a hotel strategy based on these constraints:
                     "hotels": hotels,
                     "narration": narration,
                     "source": source,
+                    "fallback_reason": fallback_reason,
                     "llm_metrics": {
                         "input_tokens": input_tokens,
                         "output_tokens": output_tokens,
