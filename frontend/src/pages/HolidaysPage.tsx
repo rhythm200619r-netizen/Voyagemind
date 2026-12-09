@@ -41,20 +41,27 @@ export default function HolidaysPage() {
   return (
     <div className="grid gap-8">
       <section className="grid gap-3">
-        <div className="display text-xs font-semibold uppercase tracking-[0.28em] text-[color:var(--amber)]">Holidays</div>
-        <h1 className="display text-3xl font-semibold text-[color:var(--page-text)]">Curated holiday packages</h1>
+        <div className="font-mono text-xs font-semibold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-400">
+          Holidays
+        </div>
+        <h1 className="display text-3xl font-bold text-[color:var(--page-text)]">Curated holiday packages</h1>
         <p className="max-w-2xl text-sm text-[color:var(--body-muted)]">
           Use this as a package browser for ready-made trip themes. Each card should open a fresh planning run with a strong starting brief.
         </p>
       </section>
 
-      <section className="grid gap-3 md:grid-cols-3">
+      <section className="grid gap-4 md:grid-cols-3">
         {packages.map((pkg) => (
-          <article key={pkg.title} className="theme-surface grid gap-4 rounded-[22px] border p-4 shadow-[0_16px_50px_rgba(0,0,0,0.12)]">
+          <article
+            key={pkg.title}
+            className="theme-surface-strong flex flex-col justify-between gap-5 rounded-3xl border p-5 shadow-[0_18px_45px_rgba(15,23,42,0.06)] transition-colors hover:border-blue-400/50 dark:shadow-[0_18px_45px_rgba(0,0,0,0.3)]"
+          >
             <div>
-              <div className="display text-lg text-[color:var(--page-text)]">{pkg.title}</div>
+              <div className="display text-lg font-bold text-[color:var(--page-text)]">{pkg.title}</div>
               <div className="mt-1 text-sm text-[color:var(--body-muted)]">{pkg.subtitle}</div>
-              <div className="mt-2 text-xs uppercase tracking-[0.2em] text-[color:var(--amber)]">{pkg.meta}</div>
+              <div className="mt-3 font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-orange-600 dark:text-orange-400">
+                {pkg.meta}
+              </div>
             </div>
 
             <button
@@ -68,15 +75,18 @@ export default function HolidaysPage() {
         ))}
       </section>
 
-      <section className="grid gap-3 rounded-[24px] border border-[var(--fog-border)] bg-[var(--fog)] p-5">
-        <h2 className="display text-xl text-[color:var(--page-text)]">What to add here next</h2>
+      <section className="theme-surface grid gap-4 rounded-3xl border p-6 shadow-[0_12px_32px_rgba(15,23,42,0.05)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.25)]">
+        <h2 className="display text-xl font-bold text-[color:var(--page-text)]">What to add here next</h2>
         <div className="grid gap-3 md:grid-cols-3">
           {[
             'Seasonal picks: winter sun, summer escape, shoulder season deals',
             'Package labels: family, couple, solo, luxury, budget',
             'Itinerary previews that show the first 3 days before launch',
           ].map((item) => (
-            <div key={item} className="rounded-[18px] border border-[var(--surface-border)] bg-[color:var(--surface-soft)] p-4 text-sm text-[color:var(--body-muted)]">
+            <div
+              key={item}
+              className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4 text-sm text-[color:var(--body-muted)]"
+            >
               {item}
             </div>
           ))}

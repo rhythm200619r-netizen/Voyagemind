@@ -2,16 +2,19 @@ export default function AboutPage() {
   return (
     <div className="grid gap-6">
       <section className="grid gap-2">
-        <h1 className="text-2xl font-semibold">About</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">What this MVP is (and isn’t).</p>
+        <div className="font-mono text-xs font-semibold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-400">
+          Architecture
+        </div>
+        <h1 className="display text-3xl font-bold text-[color:var(--page-text)]">About</h1>
+        <p className="text-sm text-[color:var(--body-muted)]">What this MVP is (and isn’t).</p>
       </section>
 
-      <section className="grid gap-3 rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-800 dark:border-white/10 dark:bg-slate-950 dark:text-slate-200">
+      <section className="theme-surface-strong grid gap-4 rounded-3xl border p-6 text-sm leading-relaxed text-[color:var(--page-text)] shadow-[0_18px_45px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_45px_rgba(0,0,0,0.3)]">
         <p>
           VoyageMind is a minimal scaffold: the backend creates a run and writes append-only agent events into Supabase.
           The frontend subscribes to those events using Supabase Realtime.
         </p>
-        <p>
+        <p className="text-[color:var(--body-muted)]">
           The “agents” are placeholder logic meant to demonstrate the plumbing. You can replace the orchestrator with real
           tools/providers (flights, hotels, maps) and a real multi-agent framework.
         </p>

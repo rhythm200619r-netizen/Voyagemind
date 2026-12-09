@@ -111,56 +111,61 @@ export default function PersonalInfoPage() {
   return (
     <div className="grid gap-6">
       <section className="grid gap-2">
-        <h1 className="display text-3xl font-semibold text-[color:var(--page-text)]">Personal Info</h1>
+        <div className="font-mono text-xs font-semibold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-400">
+          Pilot Profile
+        </div>
+        <h1 className="display text-3xl font-bold text-[color:var(--page-text)]">Personal Info</h1>
         <p className="max-w-2xl text-sm text-[color:var(--body-muted)]">
           Manage your account profile and security settings here. For travel history and plan results, use My Trips.
         </p>
       </section>
 
       <section className="grid gap-3 md:grid-cols-3">
-        <article className="theme-surface rounded-[22px] border p-4 shadow-[0_16px_50px_rgba(0,0,0,0.12)]">
-          <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Email</div>
-          <div className="mt-2 break-all text-sm text-[color:var(--page-text)]">{user?.email ?? 'Unknown'}</div>
+        <article className="theme-surface-strong rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.05)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">Email</div>
+          <div className="mt-2 break-all text-sm font-medium text-[color:var(--page-text)]">{user?.email ?? 'Unknown'}</div>
         </article>
-        <article className="theme-surface rounded-[22px] border p-4 shadow-[0_16px_50px_rgba(0,0,0,0.12)]">
-          <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Member Since</div>
-          <div className="mt-2 text-sm text-[color:var(--page-text)]">{memberSince}</div>
+        <article className="theme-surface-strong rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.05)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">Member Since</div>
+          <div className="mt-2 text-sm font-medium text-[color:var(--page-text)]">{memberSince}</div>
         </article>
-        <article className="theme-surface rounded-[22px] border p-4 shadow-[0_16px_50px_rgba(0,0,0,0.12)]">
-          <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Account ID</div>
+        <article className="theme-surface-strong rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.05)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">Account ID</div>
           <div className="mt-2 break-all font-mono text-xs text-[color:var(--body-muted)]">{user?.id ?? 'Unknown'}</div>
         </article>
       </section>
 
       <section className="grid gap-3 md:grid-cols-4">
-        <article className="theme-surface rounded-[22px] border p-4">
-          <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Total Trips</div>
-          <div className="mt-2 text-2xl font-semibold text-[color:var(--page-text)]">{isLoadingStats ? '...' : stats.total}</div>
+        <article className="theme-surface-strong rounded-3xl border p-5">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">Total Trips</div>
+          <div className="mt-2 font-mono text-2xl font-bold text-[color:var(--page-text)]">{isLoadingStats ? '...' : stats.total}</div>
         </article>
-        <article className="theme-surface rounded-[22px] border p-4">
-          <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Completed</div>
-          <div className="mt-2 text-2xl font-semibold text-[color:var(--page-text)]">{isLoadingStats ? '...' : stats.completed}</div>
+        <article className="theme-surface-strong rounded-3xl border p-5">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">Completed</div>
+          <div className="mt-2 font-mono text-2xl font-bold text-[color:var(--page-text)]">{isLoadingStats ? '...' : stats.completed}</div>
         </article>
-        <article className="theme-surface rounded-[22px] border p-4">
-          <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Running</div>
-          <div className="mt-2 text-2xl font-semibold text-[color:var(--page-text)]">{isLoadingStats ? '...' : stats.running}</div>
+        <article className="theme-surface-strong rounded-3xl border p-5">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-orange-600 dark:text-orange-400">Running</div>
+          <div className="mt-2 font-mono text-2xl font-bold text-[color:var(--page-text)]">{isLoadingStats ? '...' : stats.running}</div>
         </article>
-        <article className="theme-surface rounded-[22px] border p-4">
-          <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Preference Keys</div>
-          <div className="mt-2 text-2xl font-semibold text-[color:var(--page-text)]">{isLoadingStats ? '...' : preferenceCount}</div>
+        <article className="theme-surface-strong rounded-3xl border p-5">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">Preference Keys</div>
+          <div className="mt-2 font-mono text-2xl font-bold text-[color:var(--page-text)]">{isLoadingStats ? '...' : preferenceCount}</div>
         </article>
       </section>
 
-      <section className="theme-surface rounded-[22px] border p-5 shadow-[0_16px_50px_rgba(0,0,0,0.12)]">
+      <section className="theme-surface-strong rounded-3xl border p-6 shadow-[0_14px_40px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.3)]">
         <div className="mb-4 grid gap-1">
-          <h2 className="display text-2xl font-semibold text-[color:var(--page-text)]">Security</h2>
+          <h2 className="display text-2xl font-bold text-[color:var(--page-text)]">Security</h2>
           <p className="text-sm text-[color:var(--body-muted)]">Change your password and secure your account.</p>
         </div>
 
         <form className="grid gap-4 md:max-w-xl" onSubmit={handlePasswordUpdate}>
-          <label className="grid gap-1 text-sm">
-            <span className="text-[color:var(--body-muted)]">New password</span>
+          <label className="grid gap-1.5 text-sm">
+            <span className="font-medium text-[color:var(--body-muted)]">New password</span>
             <input
+              id="profile-new-password"
+              name="newPassword"
               className="vm-field px-4 py-3"
               type="password"
               autoComplete="new-password"
@@ -170,9 +175,11 @@ export default function PersonalInfoPage() {
             />
           </label>
 
-          <label className="grid gap-1 text-sm">
-            <span className="text-[color:var(--body-muted)]">Confirm new password</span>
+          <label className="grid gap-1.5 text-sm">
+            <span className="font-medium text-[color:var(--body-muted)]">Confirm new password</span>
             <input
+              id="profile-confirm-password"
+              name="confirmPassword"
               className="vm-field px-4 py-3"
               type="password"
               autoComplete="new-password"
@@ -182,8 +189,8 @@ export default function PersonalInfoPage() {
             />
           </label>
 
-          {passwordError ? <div className="rounded-[14px] border border-red-400/20 bg-red-500/10 p-3 text-sm text-red-100">{passwordError}</div> : null}
-          {passwordNotice ? <div className="rounded-[14px] border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm text-emerald-100">{passwordNotice}</div> : null}
+          {passwordError ? <div className="vm-alert-error p-3 text-sm">{passwordError}</div> : null}
+          {passwordNotice ? <div className="vm-alert-success p-3 text-sm">{passwordNotice}</div> : null}
 
           <div className="flex flex-wrap items-center gap-3">
             <button type="submit" className="vm-primary-button px-5 py-3 text-sm font-semibold" disabled={isUpdatingPassword}>
@@ -193,14 +200,14 @@ export default function PersonalInfoPage() {
             <button
               type="button"
               onClick={handleSignOut}
-              className="rounded-[12px] border border-[var(--surface-border)] px-4 py-2 text-sm font-semibold text-[color:var(--page-text)] transition hover:border-[rgba(212,136,58,0.4)] hover:text-[color:var(--amber)]"
+              className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-soft)] px-4 py-2.5 text-sm font-semibold text-[color:var(--page-text)] transition hover:border-blue-400/50 hover:text-blue-600 dark:hover:text-blue-400"
             >
               Sign out
             </button>
 
             <Link
               to="/my-trips"
-              className="text-sm text-[color:var(--amber)] underline decoration-[rgba(212,136,58,0.3)] underline-offset-4"
+              className="text-sm font-medium text-blue-600 underline decoration-blue-600/30 underline-offset-4 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >
               Back to My Trips
             </Link>

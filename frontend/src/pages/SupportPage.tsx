@@ -2,14 +2,16 @@ export default function SupportPage() {
   return (
     <div className="grid gap-8">
       <section className="grid gap-3">
-        <div className="display text-xs font-semibold uppercase tracking-[0.28em] text-[color:var(--amber)]">Support</div>
-        <h1 className="display text-3xl font-semibold text-[color:var(--page-text)]">FAQ + troubleshooting</h1>
+        <div className="font-mono text-xs font-semibold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-400">
+          Support
+        </div>
+        <h1 className="display text-3xl font-bold text-[color:var(--page-text)]">FAQ + troubleshooting</h1>
         <p className="max-w-2xl text-sm text-[color:var(--body-muted)]">
           The fastest path to getting VoyageMind working again. Check the basics first, then move to realtime and auth.
         </p>
       </section>
 
-      <section className="grid gap-3 md:grid-cols-3">
+      <section className="grid gap-4 md:grid-cols-3">
         {[
           {
             title: 'Realtime',
@@ -27,10 +29,13 @@ export default function SupportPage() {
             accent: 'Config',
           },
         ].map((item) => (
-          <article key={item.title} className="theme-surface grid gap-3 rounded-[22px] border p-4 shadow-[0_16px_50px_rgba(0,0,0,0.12)]">
+          <article
+            key={item.title}
+            className="theme-surface-strong grid gap-3 rounded-3xl border p-5 shadow-[0_14px_40px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.3)]"
+          >
             <div className="flex items-center justify-between gap-3">
-              <h2 className="display text-lg text-[color:var(--page-text)]">{item.title}</h2>
-              <span className="rounded-full border border-[rgba(212,136,58,0.18)] px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-[color:var(--amber)]">
+              <h2 className="display text-lg font-bold text-[color:var(--page-text)]">{item.title}</h2>
+              <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-blue-700 dark:border-blue-400/25 dark:bg-blue-500/15 dark:text-blue-300">
                 {item.accent}
               </span>
             </div>
@@ -39,10 +44,10 @@ export default function SupportPage() {
         ))}
       </section>
 
-      <section className="grid gap-4 rounded-[24px] border border-[var(--fog-border)] bg-[var(--fog)] p-5 shadow-[0_16px_50px_rgba(0,0,0,0.12)]">
+      <section className="theme-surface-strong grid gap-4 rounded-3xl border p-6 shadow-[0_14px_40px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.3)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="display text-xl text-[color:var(--page-text)]">Quick checklist</h2>
+            <h2 className="display text-xl font-bold text-[color:var(--page-text)]">Quick checklist</h2>
             <p className="mt-1 text-sm text-[color:var(--body-muted)]">Use these in order when something looks off.</p>
           </div>
           <a
@@ -61,8 +66,13 @@ export default function SupportPage() {
             'Confirm your `.env` values are loaded in both frontend and backend.',
             'Check the browser console for auth or network errors and retry the run.',
           ].map((step, index) => (
-            <div key={step} className="rounded-[18px] border border-[var(--surface-border)] bg-[color:var(--surface-soft)] p-4">
-              <div className="text-xs font-semibold uppercase tracking-[0.22em] text-[color:var(--amber)]">Step {index + 1}</div>
+            <div
+              key={step}
+              className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4"
+            >
+              <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-orange-600 dark:text-orange-400">
+                Step {index + 1}
+              </div>
               <div className="mt-2 text-sm text-[color:var(--page-text)]">{step}</div>
             </div>
           ))}
@@ -88,8 +98,13 @@ export default function SupportPage() {
             answer: 'Start the API server again, then revisit /health. The app expects the backend to be reachable before creating trips.',
           },
         ].map((item) => (
-          <details key={item.question} className="theme-surface rounded-[20px] border p-4 shadow-[0_16px_50px_rgba(0,0,0,0.08)]">
-            <summary className="cursor-pointer list-none display text-sm text-[color:var(--page-text)]">{item.question}</summary>
+          <details
+            key={item.question}
+            className="theme-surface-strong rounded-2xl border p-5 shadow-[0_10px_28px_rgba(15,23,42,0.05)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.25)]"
+          >
+            <summary className="display cursor-pointer list-none text-sm font-semibold text-[color:var(--page-text)]">
+              {item.question}
+            </summary>
             <p className="mt-3 text-sm leading-relaxed text-[color:var(--body-muted)]">{item.answer}</p>
           </details>
         ))}

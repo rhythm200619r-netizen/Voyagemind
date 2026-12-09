@@ -14,13 +14,13 @@ type AgentEventFeedProps = {
 
 function TypingIndicator() {
   return (
-    <div className="flex items-center gap-2 text-xs text-[color:var(--muted)]">
-      <span className="text-[10px] uppercase tracking-[0.24em] text-[color:var(--amber)]">Planning</span>
+    <div className="flex items-center gap-2 text-xs text-[color:var(--body-muted)]">
+      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-400">Planning</span>
       <span className="flex items-center gap-1">
         {[0, 1, 2].map((index) => (
           <span
             key={index}
-            className="h-[6px] w-[6px] rounded-full bg-[color:var(--amber)]"
+            className="h-[6px] w-[6px] rounded-full bg-blue-600 dark:bg-blue-400"
             style={{ animation: 'fadeUp 0.5s ease-in-out infinite', animationDelay: `${index * 80}ms` }}
           />
         ))}
@@ -94,8 +94,8 @@ function FlightOptions({ payload }: { payload: Record<string, unknown> }) {
   return (
     <section className="grid gap-3">
       <div className="flex items-center justify-between gap-3">
-        <h4 className="display text-sm text-[color:var(--page-text)]">Flight options</h4>
-        <span className="text-xs text-[color:var(--body-muted)]">{options.length} option{options.length === 1 ? '' : 's'}</span>
+        <h4 className="display text-sm font-semibold text-[color:var(--page-text)]">Flight options</h4>
+        <span className="font-mono text-xs text-[color:var(--body-muted)]">{options.length} option{options.length === 1 ? '' : 's'}</span>
       </div>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {options.slice(0, 6).map((raw, index) => {
@@ -110,20 +110,20 @@ function FlightOptions({ payload }: { payload: Record<string, unknown> }) {
           const price = getNumber(option.price_usd)
 
           return (
-            <div key={`${carrier}-${index}`} className="rounded-lg border border-[var(--surface-border)] bg-[color:var(--surface-soft)] p-3">
+            <div key={`${carrier}-${index}`} className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="display truncate text-sm text-[color:var(--page-text)]">{carrier}</div>
-                  <div className="mt-1 text-xs text-[color:var(--body-muted)]">{route}</div>
+                  <div className="display truncate text-sm font-semibold text-[color:var(--page-text)]">{carrier}</div>
+                  <div className="mt-1 font-mono text-xs text-[color:var(--body-muted)]">{route}</div>
                 </div>
                 {formatCurrency(price) ? (
-                  <div className="rounded-full border border-[rgba(212,136,58,0.18)] px-2 py-1 text-xs font-semibold text-[color:var(--amber)]">
+                  <div className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-orange-700 dark:border-orange-400/25 dark:bg-orange-500/15 dark:text-orange-300">
                     {formatCurrency(price)}
                   </div>
                 ) : null}
               </div>
 
-              <div className="mt-3 flex flex-wrap gap-2 text-xs text-[color:var(--body-muted)]">
+              <div className="mt-3 flex flex-wrap gap-2 font-mono text-[11px] text-[color:var(--body-muted)]">
                 {departTime || arriveTime ? <span>{departTime ?? '—'} to {arriveTime ?? '—'}</span> : null}
                 {stops !== null ? <span>{stops === 0 ? 'Non-stop' : `${stops} stop${stops === 1 ? '' : 's'}`}</span> : null}
               </div>
@@ -142,8 +142,8 @@ function HotelOptions({ payload }: { payload: Record<string, unknown> }) {
   return (
     <section className="grid gap-3">
       <div className="flex items-center justify-between gap-3">
-        <h4 className="display text-sm text-[color:var(--page-text)]">Hotel options</h4>
-        <span className="text-xs text-[color:var(--body-muted)]">{options.length} option{options.length === 1 ? '' : 's'}</span>
+        <h4 className="display text-sm font-semibold text-[color:var(--page-text)]">Hotel options</h4>
+        <span className="font-mono text-xs text-[color:var(--body-muted)]">{options.length} option{options.length === 1 ? '' : 's'}</span>
       </div>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {options.slice(0, 6).map((raw, index) => {
@@ -158,10 +158,10 @@ function HotelOptions({ payload }: { payload: Record<string, unknown> }) {
           const perks = getStringArray(option.perks)
 
           return (
-            <div key={`${name}-${index}`} className="rounded-lg border border-[var(--surface-border)] bg-[color:var(--surface-soft)] p-3">
+            <div key={`${name}-${index}`} className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="display truncate text-sm text-[color:var(--page-text)]">{name}</div>
+                  <div className="display truncate text-sm font-semibold text-[color:var(--page-text)]">{name}</div>
                   <div className="mt-1 text-xs text-[color:var(--body-muted)]">
                     {area ? <span>{area}</span> : null}
                     {area && rating !== null ? <span> • </span> : null}
@@ -169,14 +169,14 @@ function HotelOptions({ payload }: { payload: Record<string, unknown> }) {
                   </div>
                 </div>
                 {formatCurrency(total) ? (
-                  <div className="rounded-full border border-[rgba(212,136,58,0.18)] px-2 py-1 text-xs font-semibold text-[color:var(--amber)]">
+                  <div className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-blue-700 dark:border-blue-400/25 dark:bg-blue-500/15 dark:text-blue-300">
                     {formatCurrency(total)} total
                   </div>
                 ) : null}
               </div>
 
               <div className="mt-3 flex flex-wrap gap-2 text-xs text-[color:var(--body-muted)]">
-                {formatCurrency(nightly) ? <span>{formatCurrency(nightly)} / night</span> : null}
+                {formatCurrency(nightly) ? <span className="font-mono">{formatCurrency(nightly)} / night</span> : null}
                 {perks.length ? <span>{perks.join(' • ')}</span> : null}
               </div>
             </div>
@@ -197,19 +197,19 @@ export default function AgentEventFeed({ events, isStreaming, agentDescriptions 
   return (
     <div className="grid gap-3">
       {latestResult ? (
-        <div className="theme-surface grid gap-3 rounded-lg border p-4 shadow-[0_10px_28px_rgba(0,0,0,0.12)]">
+        <div className="theme-surface-strong grid gap-3 rounded-2xl border p-4 shadow-[0_10px_28px_rgba(15,23,42,0.06)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.28)]">
           <div className="flex items-center justify-between gap-3">
-            <div className="display text-sm text-[color:var(--page-text)]">Trip plan</div>
+            <div className="display text-sm font-semibold text-[color:var(--page-text)]">Trip plan</div>
             {latestResult.event_type === 'result' ? (
-              <span className="rounded-full border border-[rgba(212,136,58,0.18)] px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-[color:var(--amber)]">
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-500/15 dark:text-emerald-300">
                 Complete
               </span>
             ) : null}
           </div>
 
           {latestResultPayload ? (
-            <div className="grid gap-2 rounded-lg border border-[var(--surface-border)] bg-[color:var(--surface-soft)] p-3 text-sm text-[color:var(--page-text)]">
-              <div className="flex flex-wrap items-center gap-3 text-xs text-[color:var(--body-muted)]">
+            <div className="grid gap-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-3 text-sm text-[color:var(--page-text)]">
+              <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-[color:var(--body-muted)]">
                 {getString(latestResultPayload.destination) ? <span>Destination: {getString(latestResultPayload.destination)}</span> : null}
                 {getNumber(latestResultPayload.days) ? <span>{getNumber(latestResultPayload.days)} days</span> : null}
                 {getNumber(latestResultPayload.budget_usd) ? <span>Budget: {formatCurrency(getNumber(latestResultPayload.budget_usd))}</span> : null}
@@ -227,13 +227,13 @@ export default function AgentEventFeed({ events, isStreaming, agentDescriptions 
               {itinerary.map((item) => (
                 <div
                   key={item.day}
-                  className="rounded-lg border border-[var(--surface-border)] bg-[color:var(--surface-soft)] p-3 text-sm text-[color:var(--page-text)]"
+                  className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-3 text-sm text-[color:var(--page-text)]"
                 >
                   <div className="font-semibold text-[color:var(--page-text)]">
                     Day {item.day}
                     {item.title ? ` — ${item.title}` : ''}
                   </div>
-                  {item.notes ? <div className="mt-1 text-sm text-[color:var(--muted)]">{item.notes}</div> : null}
+                  {item.notes ? <div className="mt-1 text-sm text-[color:var(--body-muted)]">{item.notes}</div> : null}
                 </div>
               ))}
             </div>
@@ -268,33 +268,32 @@ export default function AgentEventFeed({ events, isStreaming, agentDescriptions 
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: -20, scale: 0.97 }}
               transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-              className="theme-surface grid gap-3 rounded-lg border p-4 shadow-[0_8px_20px_rgba(0,0,0,0.1)]"
+              className="theme-surface-strong grid gap-3 rounded-2xl border p-4 shadow-[0_8px_20px_rgba(15,23,42,0.05)] dark:shadow-[0_8px_20px_rgba(0,0,0,0.22)]"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-3">
                   <AgentOrb status={status} />
                   <div className="min-w-0">
                     <InfoPopover title={agentName} badge="Planner" description={description}>
-                      <span className="display cursor-help text-sm text-[color:var(--page-text)] underline decoration-dotted decoration-[color:var(--amber)] underline-offset-4">
+                      <span className="display cursor-help text-sm font-semibold text-[color:var(--page-text)] underline decoration-dotted decoration-blue-500/60 underline-offset-4">
                         {agentName}
                       </span>
                     </InfoPopover>
-                    <div className="mt-1 text-xs text-[color:var(--body-muted)]">
+                    <div className="mt-1 font-mono text-[11px] text-[color:var(--body-muted)]">
                       {new Date(event.created_at).toLocaleTimeString()}
                     </div>
                   </div>
                 </div>
-                <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] ring-1 ${badgeClassForEventType(event.event_type)}`}>
+                <span className={`rounded-full px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] ring-1 ${badgeClassForEventType(event.event_type)}`}>
                   {labelForEventType(event.event_type)}
                 </span>
               </div>
 
               {content ? (
-                <div className="border-l border-[rgba(212,136,58,0.22)] pl-3 text-sm leading-relaxed text-[color:var(--page-text)]">
+                <div className="border-l-2 border-blue-500/30 pl-3 text-sm leading-relaxed text-[color:var(--page-text)]">
                   {content}
                 </div>
               ) : null}
-
             </motion.div>
           )
         })}

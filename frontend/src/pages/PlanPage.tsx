@@ -135,24 +135,31 @@ export default function PlanPage() {
   return (
     <div className="grid gap-6">
       <section className="grid gap-2">
-        <h1 className="text-2xl font-semibold">Plan a trip</h1>
-        <p className="text-sm text-slate-600">Start a run and watch agent events stream live.</p>
+        <div className="font-mono text-xs font-semibold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-400">
+          Mission Control
+        </div>
+        <h1 className="display text-3xl font-bold text-[color:var(--page-text)]">Plan a trip</h1>
+        <p className="text-sm text-[color:var(--body-muted)]">Start a run and watch agent events stream live.</p>
       </section>
 
-      <section className="grid gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-slate-950">
+      <section className="theme-surface-strong grid gap-4 rounded-3xl border p-5 sm:p-6 shadow-[0_18px_45px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_45px_rgba(0,0,0,0.3)]">
         <label className="grid gap-2">
-          <span className="text-sm font-medium dark:text-slate-100">Trip prompt</span>
+          <span className="text-sm font-semibold text-[color:var(--page-text)]">Trip prompt</span>
           <textarea
-            className="min-h-24 w-full resize-y rounded-md border border-slate-300 bg-white p-3 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-slate-200 dark:border-white/10 dark:bg-slate-900/60 dark:text-slate-100 dark:focus:ring-white/10"
+            id="plan-trip-prompt"
+            name="tripPrompt"
+            className="vm-field min-h-24 p-3.5 text-sm resize-y"
             value={prompt}
             onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setPrompt(e.target.value)}
           />
         </label>
 
         <label className="grid gap-2">
-          <span className="text-sm font-medium dark:text-slate-100">Orchestrator persona (optional)</span>
+          <span className="text-sm font-semibold text-[color:var(--page-text)]">Orchestrator persona (optional)</span>
           <input
-            className="w-full rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-slate-200 dark:border-white/10 dark:bg-slate-900/60 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:ring-white/10"
+            id="plan-persona"
+            name="orchestratorPersona"
+            className="vm-field px-3.5 py-2.5 text-sm"
             value={persona}
             onChange={(e: ChangeEvent<HTMLInputElement>) => setPersona(e.target.value)}
             placeholder="e.g. concise, luxury-focused, budget-friendly"
@@ -161,17 +168,17 @@ export default function PlanPage() {
 
         <div className="flex flex-wrap items-center gap-3">
           <button
-            className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800 active:bg-slate-950 disabled:opacity-50 disabled:hover:bg-slate-900"
+            className="vm-primary-button rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
             onClick={startRun}
             disabled={!canStream || isStarting || prompt.trim().length === 0}
           >
             {isStarting ? 'Starting…' : 'Start run'}
           </button>
 
-          <div className="text-sm text-slate-700 dark:text-slate-300">
+          <div className="font-mono text-xs text-[color:var(--body-muted)]">
             {runId ? (
               <span>
-                Run ID: <span className="font-mono text-xs">{runId}</span>
+                Run ID: <span className="font-semibold text-[color:var(--page-text)]">{runId}</span>
               </span>
             ) : (
               <span>Not running</span>
@@ -179,42 +186,52 @@ export default function PlanPage() {
           </div>
 
           {runId ? (
-            <Link to={`/runs/${runId}`} className="text-sm font-medium text-slate-900 underline">
+            <Link
+              to={`/runs/${runId}`}
+              className="text-sm font-semibold text-blue-600 underline decoration-blue-600/30 underline-offset-4 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            >
               Open details
             </Link>
           ) : null}
         </div>
 
-        {error ? <div className="text-sm text-red-600">{error}</div> : null}
+        {error ? <div className="vm-alert-error p-3 text-sm">{error}</div> : null}
       </section>
 
-      <section className="rounded-lg border border-slate-200 bg-white dark:border-white/10 dark:bg-slate-950">
-        <div className="flex items-center justify-between border-b border-slate-200 p-4 dark:border-white/10">
-          <h2 className="text-sm font-semibold">Live agent events</h2>
-          <span className="text-xs text-slate-600 dark:text-slate-400">Streaming via Supabase Realtime</span>
+      <section className="theme-surface-strong rounded-3xl border shadow-[0_18px_45px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_45px_rgba(0,0,0,0.3)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--surface-border)] px-5 py-4">
+          <h2 className="display text-sm font-bold text-[color:var(--page-text)]">Live agent events</h2>
+          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+            Streaming via Supabase Realtime
+          </span>
         </div>
 
-        <div className="max-h-[60vh] overflow-auto p-4">
+        <div className="max-h-[60vh] overflow-auto p-5">
           {sortedEvents.length === 0 ? (
-            <div className="text-sm text-slate-600 dark:text-slate-400">No events yet.</div>
+            <div className="text-sm text-[color:var(--body-muted)]">No events yet.</div>
           ) : (
             <ul className="grid gap-3">
               {sortedEvents.map((ev) => (
-                <li key={ev.id} className="rounded-md bg-slate-50 p-3 dark:bg-slate-900/40">
+                <li
+                  key={ev.id}
+                  className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-3.5"
+                >
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">{ev.agent_name}</span>
-                    <span className="text-xs text-slate-600 dark:text-slate-400">{new Date(ev.created_at).toLocaleTimeString()}</span>
-                    <span className={`rounded px-2 py-0.5 text-xs ring-1 ${badgeClassForEventType(ev.event_type)}`}>
+                    <span className="text-xs font-semibold text-[color:var(--page-text)]">{ev.agent_name}</span>
+                    <span className="font-mono text-[11px] text-[color:var(--body-muted)]">
+                      {new Date(ev.created_at).toLocaleTimeString()}
+                    </span>
+                    <span className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ring-1 ${badgeClassForEventType(ev.event_type)}`}>
                       {ev.event_type}
                     </span>
                   </div>
-                  {ev.content ? <div className="mt-2 whitespace-pre-wrap text-sm">{ev.content}</div> : null}
+                  {ev.content ? <div className="mt-2 whitespace-pre-wrap text-sm text-[color:var(--page-text)]">{ev.content}</div> : null}
 
                   {ev.event_type === 'result' && ev.payload ? (() => {
                     const itinerary = getItinerary(ev.payload)
                     if (!itinerary) {
                       return (
-                        <pre className="mt-2 overflow-auto rounded bg-white p-2 text-xs ring-1 ring-slate-200 dark:bg-slate-950 dark:ring-white/10">
+                        <pre className="mt-2 overflow-auto rounded-xl border border-[var(--surface-border)] bg-[var(--surface-strong)] p-3 font-mono text-xs text-[color:var(--page-text)]">
                           {JSON.stringify(ev.payload, null, 2)}
                         </pre>
                       )
@@ -226,20 +243,22 @@ export default function PlanPage() {
 
                     return (
                       <div className="mt-3 grid gap-2">
-                        <div className="rounded-md bg-white p-3 ring-1 ring-slate-200 dark:bg-slate-950 dark:ring-white/10">
-                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-50">Itinerary summary</div>
-                          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-700 dark:text-slate-300">
+                        <div className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-strong)] p-3">
+                          <div className="font-mono text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                            Itinerary summary
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[color:var(--body-muted)]">
                             {destination ? <span>Destination: {destination}</span> : null}
                             {days ? <span>Days: {days}</span> : null}
                             {budget ? <span>Budget: ${budget}</span> : null}
                           </div>
                         </div>
                         {itinerary.map((item) => (
-                          <div key={item.day} className="rounded-md bg-white p-3 ring-1 ring-slate-200 dark:bg-slate-950 dark:ring-white/10">
-                            <div className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+                          <div key={item.day} className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-strong)] p-3">
+                            <div className="text-sm font-semibold text-[color:var(--page-text)]">
                               Day {item.day}{item.title ? ` — ${item.title}` : ''}
                             </div>
-                            {item.notes ? <div className="mt-1 text-sm text-slate-700 dark:text-slate-300">{item.notes}</div> : null}
+                            {item.notes ? <div className="mt-1 text-sm text-[color:var(--body-muted)]">{item.notes}</div> : null}
                           </div>
                         ))}
                       </div>

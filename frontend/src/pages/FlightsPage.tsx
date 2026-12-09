@@ -39,13 +39,16 @@ export default function FlightsPage() {
   return (
     <div className="grid gap-6">
       <section className="grid gap-2">
-        <h1 className="display text-2xl font-semibold text-[color:var(--page-text)]">Flights</h1>
+        <div className="font-mono text-xs font-semibold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-400">
+          Flight Dispatch
+        </div>
+        <h1 className="display text-3xl font-bold text-[color:var(--page-text)]">Flights</h1>
         <p className="text-sm text-[color:var(--body-muted)]">Search flights (MVP starts an AI planning run).</p>
       </section>
 
-      <div className="theme-surface-strong rounded-[24px] border px-6 py-8">
+      <div className="theme-surface-strong rounded-3xl border p-4 sm:p-6 shadow-[0_18px_45px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_45px_rgba(0,0,0,0.3)]">
         <SearchCard modes={['flights']} defaultMode="flights" onSearch={handleSearch} isLoading={isStarting} />
-        {error ? <div className="mt-3 text-sm text-red-200">{error}</div> : null}
+        {error ? <div className="vm-alert-error mt-4 p-3 text-sm">{error}</div> : null}
       </div>
     </div>
   )

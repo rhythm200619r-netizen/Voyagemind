@@ -118,9 +118,9 @@ export default function App() {
           <Route
             path="*"
             element={
-              <div className="grid gap-2">
-                <div className="text-2xl font-semibold">Page not found</div>
-                <div className="text-sm text-slate-600">Try Home, Flights, or Stays from the top navigation.</div>
+              <div className="theme-surface-strong grid gap-2 rounded-3xl border p-6">
+                <div className="display text-2xl font-bold text-[color:var(--page-text)]">Page not found</div>
+                <div className="text-sm text-[color:var(--body-muted)]">Try Home, Flights, or Stays from the top navigation.</div>
               </div>
             }
           />

@@ -47,34 +47,44 @@ export default function OffersPage() {
   return (
     <div className="grid gap-8">
       <section className="grid gap-3">
-        <div className="display text-xs font-semibold uppercase tracking-[0.28em] text-[color:var(--amber)]">Offers</div>
-        <h1 className="display text-3xl font-semibold text-[color:var(--page-text)]">Curated deals you can launch instantly</h1>
+        <div className="font-mono text-xs font-semibold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-400">
+          Offers
+        </div>
+        <h1 className="display text-3xl font-bold text-[color:var(--page-text)]">Curated deals you can launch instantly</h1>
         <p className="max-w-2xl text-sm text-[color:var(--body-muted)]">
           This page should feel like a live shortlist: clean prices, trip length, and a one-click path into planning.
         </p>
       </section>
 
-      <section className="grid gap-3 md:grid-cols-3">
+      <section className="grid gap-4 md:grid-cols-3">
         {offers.map((offer) => (
-          <article key={offer.title} className="theme-surface grid gap-4 rounded-[22px] border p-4 shadow-[0_16px_50px_rgba(0,0,0,0.12)]">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="display text-lg text-[color:var(--page-text)]">{offer.title}</div>
-                <div className="mt-1 text-xs text-[color:var(--body-muted)]">{offer.route}</div>
+          <article
+            key={offer.title}
+            className="theme-surface-strong flex flex-col justify-between gap-4 rounded-3xl border p-5 shadow-[0_18px_45px_rgba(15,23,42,0.06)] transition-colors hover:border-blue-400/50 dark:shadow-[0_18px_45px_rgba(0,0,0,0.3)]"
+          >
+            <div className="grid gap-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="display text-lg font-bold text-[color:var(--page-text)]">{offer.title}</div>
+                  <div className="mt-1 text-xs text-[color:var(--body-muted)]">{offer.route}</div>
+                </div>
+                <div className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 font-mono text-xs font-semibold text-orange-700 dark:border-orange-400/25 dark:bg-orange-500/15 dark:text-orange-300">
+                  {offer.price}
+                </div>
               </div>
-              <div className="rounded-full border border-[rgba(212,136,58,0.18)] px-2 py-1 text-xs font-semibold text-[color:var(--amber)]">
-                {offer.price}
+
+              <div className="font-mono text-xs text-[color:var(--page-text)]">Trip length: {offer.duration}</div>
+
+              <div className="flex flex-wrap gap-2">
+                {offer.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-full border border-[var(--surface-border)] bg-[var(--surface-soft)] px-3 py-1 text-xs text-[color:var(--body-muted)]"
+                  >
+                    {tag}
+                  </span>
+                ))}
               </div>
-            </div>
-
-            <div className="text-sm text-[color:var(--page-text)]">Trip length: {offer.duration}</div>
-
-            <div className="flex flex-wrap gap-2">
-              {offer.tags.map((tag) => (
-                <span key={tag} className="rounded-full border border-[var(--surface-border)] px-3 py-1 text-xs text-[color:var(--body-muted)]">
-                  {tag}
-                </span>
-              ))}
             </div>
 
             <button
@@ -88,15 +98,18 @@ export default function OffersPage() {
         ))}
       </section>
 
-      <section className="grid gap-3 rounded-[24px] border border-[var(--fog-border)] bg-[var(--fog)] p-5">
-        <h2 className="display text-xl text-[color:var(--page-text)]">What to add here next</h2>
+      <section className="theme-surface grid gap-4 rounded-3xl border p-6 shadow-[0_12px_32px_rgba(15,23,42,0.05)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.25)]">
+        <h2 className="display text-xl font-bold text-[color:var(--page-text)]">What to add here next</h2>
         <div className="grid gap-3 md:grid-cols-3">
           {[
             'Price tiles with expiry / urgency badges',
             'Filters for budget, duration, and departure city',
             'A compare mode that can open a planning run from any card',
           ].map((item) => (
-            <div key={item} className="rounded-[18px] border border-[var(--surface-border)] bg-[color:var(--surface-soft)] p-4 text-sm text-[color:var(--body-muted)]">
+            <div
+              key={item}
+              className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4 text-sm text-[color:var(--body-muted)]"
+            >
               {item}
             </div>
           ))}

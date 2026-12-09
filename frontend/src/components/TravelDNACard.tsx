@@ -96,7 +96,7 @@ export default function TravelDNACard() {
 
   if (isLoading) {
     return (
-      <div className="rounded-[18px] border border-white/10 bg-white/5 p-4 backdrop-blur">
+      <div className="theme-surface rounded-2xl border p-4">
         <div className="text-sm text-[color:var(--body-muted)]">Loading your Travel DNA…</div>
       </div>
     )
@@ -104,7 +104,7 @@ export default function TravelDNACard() {
 
   if (!data || !data.trips_count) {
     return (
-      <div className="rounded-[18px] border border-white/10 bg-white/5 p-4 backdrop-blur">
+      <div className="theme-surface rounded-2xl border p-4">
         <div className="text-sm text-[color:var(--body-muted)]">Plan your first trip to discover your travel DNA.</div>
       </div>
     )
@@ -117,7 +117,6 @@ export default function TravelDNACard() {
     if (!prefValue) continue
 
     if (prefKey === 'interests') {
-      // Split interests by comma
       const interestList = (prefValue as string).split(',').map((i) => i.trim())
       for (const interest of interestList) {
         if (interest) {
@@ -131,22 +130,24 @@ export default function TravelDNACard() {
   }
 
   return (
-    <div className="rounded-[18px] border border-[rgba(212,136,58,0.2)] bg-[rgba(212,136,58,0.08)] p-4 backdrop-blur">
+    <div className="rounded-2xl border border-blue-200/80 bg-blue-50/70 p-4 backdrop-blur dark:border-blue-400/25 dark:bg-blue-500/10">
       <div className="space-y-3">
         <div>
           <h3 className="text-sm font-semibold text-[color:var(--page-text)]">Your Travel DNA</h3>
-          <p className="text-xs text-[color:var(--body-muted)]">Based on {data.trips_count} trip{data.trips_count !== 1 ? 's' : ''}</p>
+          <p className="font-mono text-[11px] text-[color:var(--body-muted)]">
+            Based on {data.trips_count} trip{data.trips_count !== 1 ? 's' : ''}
+          </p>
         </div>
 
         {error ? (
-          <div className="text-xs text-red-300">{error}</div>
+          <div className="vm-alert-error p-2.5 text-xs">{error}</div>
         ) : (
           <div className="flex flex-wrap gap-2">
             {tags.length > 0 ? (
               tags.map((tag, idx) => (
                 <div
                   key={idx}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(212,136,58,0.3)] bg-[rgba(212,136,58,0.15)] px-3 py-1.5 text-xs font-medium text-[rgba(212,136,58,0.95)]"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-white/90 px-3 py-1.5 text-xs font-medium text-blue-700 dark:border-blue-400/30 dark:bg-blue-500/15 dark:text-blue-200"
                 >
                   <span>{tag.emoji}</span>
                   <span>{tag.label}</span>

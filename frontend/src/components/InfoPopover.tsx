@@ -21,11 +21,11 @@ interface InfoPopoverProps {
   badge?: string
 }
 
-export default function InfoPopover({ 
-  children, 
-  title, 
-  description, 
-  badge = 'AI Agent' 
+export default function InfoPopover({
+  children,
+  title,
+  description,
+  badge = 'AI Agent'
 }: InfoPopoverProps) {
   const [isOpen, setIsOpen] = useState(false)
 
@@ -55,7 +55,7 @@ export default function InfoPopover({
 
   return (
     <>
-      <span ref={refs.setReference} {...getReferenceProps()} className="inline-block cursor-help border-b border-dotted border-indigo-400/50">
+      <span ref={refs.setReference} {...getReferenceProps()} className="inline-block cursor-help border-b border-dotted border-blue-500/50">
         {children}
       </span>
       <FloatingPortal>
@@ -67,21 +67,21 @@ export default function InfoPopover({
               initial={{ opacity: 0, y: 5 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 5 }}
-              className="z-[100] w-[260px] overflow-hidden rounded-[20px] border border-[rgba(212,136,58,0.2)] bg-[rgba(10,10,15,0.94)] p-4 shadow-[0_16px_50px_rgba(0,0,0,0.3)] backdrop-blur-xl"
+              className="z-[100] w-[260px] overflow-hidden rounded-2xl border border-slate-200 bg-white/95 p-4 text-slate-900 shadow-[0_16px_50px_rgba(15,23,42,0.16)] backdrop-blur-xl dark:border-slate-400/20 dark:bg-[#111B33]/95 dark:text-slate-100 dark:shadow-[0_16px_50px_rgba(0,0,0,0.45)]"
               {...getFloatingProps()}
             >
               <div className="relative flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   {badge && (
-                    <span className="rounded-full bg-[rgba(212,136,58,0.16)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[color:var(--amber)] ring-1 ring-inset ring-[rgba(212,136,58,0.24)]">
+                    <span className="rounded-full bg-blue-50 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-blue-700 ring-1 ring-inset ring-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-400/25">
                       {badge}
                     </span>
                   )}
-                  <span className="animate-pulse text-xs text-[color:var(--amber)]">✦</span>
+                  <span className="animate-pulse text-xs text-orange-500">✦</span>
                 </div>
                 <div className="space-y-1">
-                  <h4 className="text-sm font-semibold text-white">{title}</h4>
-                  <p className="text-xs leading-relaxed text-slate-400">{description}</p>
+                  <h4 className="text-sm font-semibold text-slate-900 dark:text-white">{title}</h4>
+                  <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{description}</p>
                 </div>
               </div>
             </motion.div>

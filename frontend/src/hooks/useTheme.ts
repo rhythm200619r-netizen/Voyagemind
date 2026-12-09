@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { applyThemeClass, getStoredTheme, getSystemTheme, setStoredTheme, type ThemePreference } from '../lib/theme'
+import { applyThemeClass, getStoredTheme, setStoredTheme, type ThemePreference } from '../lib/theme'
 
 export function useTheme() {
-  const [theme, setTheme] = useState<ThemePreference>(() => getStoredTheme() ?? getSystemTheme())
+  const [theme, setTheme] = useState<ThemePreference>(() => getStoredTheme() ?? 'light')
 
   useEffect(() => {
     applyThemeClass(theme)
