@@ -77,7 +77,7 @@ export default function ChatWidget() {
       <button
         id="chat-widget-fab"
         onClick={() => setOpen((v) => !v)}
-        className="fixed bottom-6 right-6 z-[1000] flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg transition-all duration-300 hover:bg-blue-500 hover:shadow-xl hover:scale-105 active:scale-95"
+        className="fixed bottom-24 right-6 z-[1000] flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg transition-all duration-300 hover:bg-blue-500 hover:shadow-xl hover:scale-105 active:scale-95"
         aria-label={open ? 'Close chat' : 'Open chat'}
       >
         {open ? (
@@ -94,7 +94,7 @@ export default function ChatWidget() {
       {/* ── Chat Panel ─────────────────────────────────────────── */}
       <div
         id="chat-widget-panel"
-        className={`fixed bottom-24 right-6 z-[1000] flex w-80 flex-col rounded-xl border border-gray-700 bg-gray-900 shadow-xl transition-all duration-300 origin-bottom-right ${
+        className={`fixed bottom-40 right-6 z-[1000] flex w-80 max-h-[calc(100vh-11rem)] flex-col rounded-xl border border-gray-700 bg-gray-900 shadow-xl transition-all duration-300 origin-bottom-right ${
           open
             ? 'scale-100 opacity-100 pointer-events-auto'
             : 'scale-95 opacity-0 pointer-events-none'

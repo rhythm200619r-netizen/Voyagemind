@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import type { RealtimeChannel } from '@supabase/supabase-js'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 
 import { supabase, supabaseConfigError } from '../supabase'
 import { badgeClassForEventType, getItinerary, type AgentEvent } from '../lib/agentEvents'
@@ -13,7 +13,11 @@ type InsertPayload<T> = {
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8000'
 
 export default function PlanPage() {
-  const [prompt, setPrompt] = useState('Plan a 3-day trip to Tokyo for food and museums under $1200')
+  const location = useLocation()
+  const initialPrompt = (location.state as { initialPrompt?: string } | null)?.initialPrompt
+  const [prompt, setPrompt] = useState(
+    () => initialPrompt?.trim() || 'Plan a 3-day trip to Tokyo for food and museums under $1200'
+  )
   const [persona, setPersona] = useState('')
   const [runId, setRunId] = useState<string | null>(null)
   const [events, setEvents] = useState<AgentEvent[]>([])
@@ -28,6 +32,12 @@ export default function PlanPage() {
   const sortedEvents = useMemo(() => {
     return [...events].sort((a, b) => a.created_at.localeCompare(b.created_at))
   }, [events])
+
+  useEffect(() => {
+    if (initialPrompt?.trim()) {
+      setPrompt(initialPrompt.trim())
+    }
+  }, [initialPrompt])
 
   useEffect(() => {
     return () => {

@@ -24,6 +24,12 @@
   --surface-soft: rgba(255, 255, 255, 0.06);
   --surface-border: rgba(255, 255, 255, 0.08);
   --body-muted: rgba(255, 255, 255, 0.45);
+  --bg-sky-mist: #f7f9fc;
+  --bg-twilight: #0b1221;
+  --cobalt: #2563eb;
+  --coral-amber: #f97316;
+  --font-landing-sans: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-landing-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 :root:not(.dark) {
@@ -263,6 +269,58 @@ h2,
     transform: translateY(-0.85rem) scale(0.78);
     color: rgba(212, 136, 58, 0.92);
     opacity: 1;
+  }
+}
+
+.landing-aerospace {
+  font-family: var(--font-landing-sans);
+  color: #0f172a;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+}
+
+.landing-aerospace h1,
+.landing-aerospace h2,
+.landing-aerospace .display {
+  font-family: var(--font-landing-sans);
+}
+
+.landing-aerospace .font-mono {
+  font-family: var(--font-landing-mono);
+}
+
+@layer components {
+  .glass-light {
+    background: rgba(255, 255, 255, 0.78);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow:
+      0 24px 48px -12px rgba(15, 23, 42, 0.08),
+      0 4px 14px -4px rgba(37, 99, 235, 0.06),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
+
+  .glass-dark {
+    background: rgba(15, 23, 42, 0.68);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    box-shadow:
+      0 24px 54px -12px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  .glass-pill {
+    background: rgba(255, 255, 255, 0.84);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(226, 232, 240, 0.9);
+    box-shadow: 0 12px 30px -8px rgba(15, 23, 42, 0.09);
+  }
+
+  .perspective-stage {
+    perspective: 1400px;
+    transform-style: preserve-3d;
   }
 }
 

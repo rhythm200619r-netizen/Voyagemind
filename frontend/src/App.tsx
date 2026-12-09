@@ -1,4 +1,5 @@
-import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom'
+import { useEffect } from 'react'
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom'
 
 import ChatWidget from './components/ChatWidget'
 import ProtectedRoute from './components/ProtectedRoute'
@@ -13,6 +14,7 @@ import LoginPage from './pages/LoginPage'
 import MyTripsPage from './pages/MyTripsPage'
 import OffersPage from './pages/OffersPage'
 import PersonalInfoPage from './pages/PersonalInfoPage'
+import PlanPage from './pages/PlanPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
 import SignupPage from './pages/SignupPage'
 import StaysPage from './pages/StaysPage'
@@ -24,16 +26,36 @@ function LegacyRunRedirect() {
   return <Navigate to={runId ? `/trips/${runId}` : '/my-trips'} replace />
 }
 
+function ScrollToTop() {
+  const { pathname } = useLocation()
+
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [pathname])
+
+  return null
+}
+
+function ShellLayout() {
+  return (
+    <Shell>
+      <Outlet />
+    </Shell>
+  )
+}
+
 export default function App() {
   return (
     <BrowserRouter>
-      <Shell>
-        <Routes>
-          <Route path="/" element={<HomePage />} />
+      <ScrollToTop />
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route element={<ShellLayout />}>
           <Route path="/flights" element={<FlightsPage />} />
           <Route path="/stays" element={<StaysPage />} />
           <Route path="/holidays" element={<HolidaysPage />} />
           <Route path="/offers" element={<OffersPage />} />
+          <Route path="/plan" element={<PlanPage />} />
           <Route
             path="/my-trips"
             element={
@@ -93,7 +115,6 @@ export default function App() {
             }
           />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="/plan" element={<Navigate to="/" replace />} />
           <Route
             path="*"
             element={
@@ -103,8 +124,8 @@ export default function App() {
               </div>
             }
           />
-        </Routes>
-      </Shell>
+        </Route>
+      </Routes>
       <ChatWidget />
     </BrowserRouter>
   )
