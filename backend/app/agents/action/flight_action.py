@@ -10,6 +10,7 @@ from app.agents.action.base import ActionModule
 from app.agents.shared.contracts import ActionArtifact, ExecutionPlan, FlightOption, RunContext, WorkingState
 from app.agents.shared.llm_client import async_call_claude
 from app.agents.shared.prompt_templates import FLIGHT_ACTION_SYSTEM
+from app.agents.shared.provider_cache import FLIGHT_SEARCH_TTL, LOOKUP_TTL, cached
 from app.agents.memory.store import MemoryStore
 from app.settings import settings
 
@@ -105,28 +106,31 @@ def _normalize_provider_flight_options(
 
 async def _resolve_sky_id(client: httpx.AsyncClient, city: str, headers: dict[str, str]) -> tuple[str, str]:
     """Resolve a city name to Skyscanner skyId + entityId via the searchAirport endpoint."""
-    resp = await client.get(
-        _SKY_AIRPORT_URL,
-        headers=headers,
-        params={"query": city, "locale": "en-US"},
-    )
-    resp.raise_for_status()
-    data = resp.json().get("data")
-    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
-        raise ValueError(f"No airport results for '{city}'")
+    async def resolve() -> tuple[str, str]:
+        resp = await client.get(
+            _SKY_AIRPORT_URL,
+            headers=headers,
+            params={"query": city, "locale": "en-US"},
+        )
+        resp.raise_for_status()
+        data = resp.json().get("data")
+        if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+            raise ValueError(f"No airport results for '{city}'")
 
-    airport = data[0]
-    navigation = airport.get("navigation")
-    relevant_params = navigation.get("relevantFlightParams") if isinstance(navigation, dict) else None
-    identifiers = relevant_params if isinstance(relevant_params, dict) else airport
-    sky_id = identifiers.get("skyId")
-    entity_id = identifiers.get("entityId")
-    if not isinstance(sky_id, str) or not isinstance(entity_id, str):
-        raise ValueError(f"Airport results for '{city}' did not contain flight identifiers")
-    return sky_id, entity_id
+        airport = data[0]
+        navigation = airport.get("navigation")
+        relevant_params = navigation.get("relevantFlightParams") if isinstance(navigation, dict) else None
+        identifiers = relevant_params if isinstance(relevant_params, dict) else airport
+        sky_id = identifiers.get("skyId")
+        entity_id = identifiers.get("entityId")
+        if not isinstance(sky_id, str) or not isinstance(entity_id, str):
+            raise ValueError(f"Airport results for '{city}' did not contain flight identifiers")
+        return sky_id, entity_id
+
+    return await cached(("sky_id", city.strip().lower()), LOOKUP_TTL, resolve)
 
 
-async def _fetch_flights(
+async def _fetch_flights_uncached(
     *,
     origin: str,
     destination: str,
@@ -247,6 +251,34 @@ async def _fetch_flights(
             logger.warning("Skipping unparseable itinerary: %s", parse_err)
 
     return flights
+
+
+async def _fetch_flights(
+    *,
+    origin: str,
+    destination: str,
+    depart_date: str,
+    return_date: str | None = None,
+    adults: int = 1,
+) -> list[FlightOption]:
+    return await cached(
+        (
+            "flights",
+            origin.strip().lower(),
+            destination.strip().lower(),
+            depart_date,
+            return_date or "",
+            adults,
+        ),
+        FLIGHT_SEARCH_TTL,
+        lambda: _fetch_flights_uncached(
+            origin=origin,
+            destination=destination,
+            depart_date=depart_date,
+            return_date=return_date,
+            adults=adults,
+        ),
+    )
 
 
 class FlightAction(ActionModule):

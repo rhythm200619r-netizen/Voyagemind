@@ -11,6 +11,7 @@ from app.agents.action.base import ActionModule
 from app.agents.shared.contracts import ActionArtifact, ExecutionPlan, HotelOption, RunContext, WorkingState
 from app.agents.shared.llm_client import async_call_claude
 from app.agents.shared.prompt_templates import HOTEL_ACTION_SYSTEM
+from app.agents.shared.provider_cache import HOTEL_SEARCH_TTL, LOOKUP_TTL, cached
 from app.agents.memory.store import MemoryStore
 from app.settings import settings
 
@@ -112,7 +113,7 @@ def _calc_nights(checkin: str, checkout: str) -> int:
         return 1
 
 
-async def _fetch_hotels(
+async def _fetch_hotels_uncached(
     *,
     destination: str,
     checkin_date: str,
@@ -132,32 +133,40 @@ async def _fetch_hotels(
     }
 
     async with httpx.AsyncClient(timeout=_BOOKING_TIMEOUT) as client:
-        location_resp = await client.get(
-            _BOOKING_LOCATIONS_URL,
-            headers=headers,
-            params={"query": destination},
-        )
-        location_resp.raise_for_status()
-        location_body = location_resp.json()
-        if not isinstance(location_body, dict) or location_body.get("status") is False:
-            message = location_body.get("message") if isinstance(location_body, dict) else None
-            raise ValueError(f"Booking.com destination lookup failed: {message or 'invalid response'}")
-        locations = location_body.get("data")
-        if not isinstance(locations, list):
-            raise ValueError("Booking.com returned an invalid destination lookup response")
+        async def resolve_city() -> dict[str, Any]:
+            location_resp = await client.get(
+                _BOOKING_LOCATIONS_URL,
+                headers=headers,
+                params={"query": destination},
+            )
+            location_resp.raise_for_status()
+            location_body = location_resp.json()
+            if not isinstance(location_body, dict) or location_body.get("status") is False:
+                message = location_body.get("message") if isinstance(location_body, dict) else None
+                raise ValueError(f"Booking.com destination lookup failed: {message or 'invalid response'}")
+            locations = location_body.get("data")
+            if not isinstance(locations, list):
+                raise ValueError("Booking.com returned an invalid destination lookup response")
 
-        city = next(
-            (
-                location
-                for location in locations
-                if isinstance(location, dict)
-                and location.get("search_type") == "city"
-                and location.get("dest_id") is not None
-            ),
-            None,
+            city = next(
+                (
+                    location
+                    for location in locations
+                    if isinstance(location, dict)
+                    and location.get("search_type") == "city"
+                    and location.get("dest_id") is not None
+                ),
+                None,
+            )
+            if city is None:
+                raise ValueError(f"Booking.com found no city destination for '{destination}'")
+            return city
+
+        city = await cached(
+            ("hotel_dest", destination.strip().lower()),
+            LOOKUP_TTL,
+            resolve_city,
         )
-        if city is None:
-            raise ValueError(f"Booking.com found no city destination for '{destination}'")
 
         resp = await client.get(
             _BOOKING_SEARCH_URL,
@@ -229,6 +238,31 @@ async def _fetch_hotels(
             logger.warning("Skipping unparseable hotel result: %s", parse_err)
 
     return hotels, nights
+
+
+async def _fetch_hotels(
+    *,
+    destination: str,
+    checkin_date: str,
+    checkout_date: str,
+    adults: int = 1,
+) -> tuple[list[HotelOption], int]:
+    return await cached(
+        (
+            "hotels",
+            destination.strip().lower(),
+            checkin_date,
+            checkout_date,
+            adults,
+        ),
+        HOTEL_SEARCH_TTL,
+        lambda: _fetch_hotels_uncached(
+            destination=destination,
+            checkin_date=checkin_date,
+            checkout_date=checkout_date,
+            adults=adults,
+        ),
+    )
 
 
 class HotelAction(ActionModule):
