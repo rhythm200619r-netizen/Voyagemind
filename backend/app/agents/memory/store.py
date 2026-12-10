@@ -515,12 +515,21 @@ class MemoryStore(MemoryModule):
             route = option.get("route") if isinstance(option.get("route"), str) else None
             origin, destination_value = _split_route(route, destination)
             provider_offer_id = option.get("id") or f"mock-flight-{index:02d}"
+            provider_id_str = str(provider_offer_id)
+            if isinstance(option.get("source"), str) and option["source"]:
+                provider = option["source"]
+            elif provider_id_str.startswith("sky-flight-"):
+                provider = "sky_scrapper"
+            elif provider_id_str.startswith("estimated-") or option.get("is_estimated"):
+                provider = "estimated"
+            else:
+                provider = "mock"
             rows.append(
                 {
                     "run_id": run_id,
                     "user_id": user_id,
-                    "provider": "mock",
-                    "provider_offer_id": str(provider_offer_id),
+                    "provider": provider,
+                    "provider_offer_id": provider_id_str,
                     "rank": index,
                     "origin": origin,
                     "destination": destination_value,
@@ -533,7 +542,7 @@ class MemoryStore(MemoryModule):
                     "stops": _safe_int(option.get("stops"), default=0),
                     "price_usd": _safe_float(option.get("price_usd")),
                     "currency": "USD",
-                    "deep_link": None,
+                    "deep_link": option.get("deep_link") if isinstance(option.get("deep_link"), str) else None,
                     "raw_payload": option,
                 }
             )
@@ -558,13 +567,22 @@ class MemoryStore(MemoryModule):
         for index, option in enumerate(hotel_options, start=1):
             provider_property_id = option.get("id") if isinstance(option.get("id"), str) else None
             provider_offer_id = provider_property_id or f"mock-hotel-{index:02d}"
+            provider_id_str = str(provider_offer_id)
+            if isinstance(option.get("source"), str) and option["source"]:
+                provider = option["source"]
+            elif provider_id_str.startswith("booking-hotel-"):
+                provider = "booking_com"
+            elif provider_id_str.startswith("estimated-") or option.get("is_estimated"):
+                provider = "estimated"
+            else:
+                provider = "mock"
             rows.append(
                 {
                     "run_id": run_id,
                     "user_id": user_id,
-                    "provider": "mock",
+                    "provider": provider,
                     "provider_property_id": provider_property_id,
-                    "provider_offer_id": str(provider_offer_id),
+                    "provider_offer_id": provider_id_str,
                     "rank": index,
                     "hotel_name": option.get("name") or f"Hotel {index}",
                     "city": destination,
@@ -577,7 +595,7 @@ class MemoryStore(MemoryModule):
                     "rating": _safe_float(option.get("rating")),
                     "currency": "USD",
                     "perks": option.get("perks") if isinstance(option.get("perks"), list) else [],
-                    "deep_link": None,
+                    "deep_link": option.get("deep_link") if isinstance(option.get("deep_link"), str) else None,
                     "raw_payload": option,
                 }
             )

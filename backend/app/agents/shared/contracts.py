@@ -72,7 +72,8 @@ class TripConstraints:
     budget_currency: str | None = None
     interests: list[str] = field(default_factory=list)
     dates: dict[str, str] = field(default_factory=dict)
-    intent_flags: dict[str, bool] = field(default_factory=dict)
+    intent_flags: dict[str, Any] = field(default_factory=dict)
+    travelers: int = 1
 
 
 @dataclass(slots=True)

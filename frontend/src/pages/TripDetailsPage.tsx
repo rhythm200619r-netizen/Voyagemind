@@ -354,7 +354,13 @@ export default function TripDetailsPage() {
   function renderFlightCard(offer: RunOffers['flight_offers'][number]) {
     const payload = offer.raw_payload as Record<string, unknown>
     const carrier = offer.carrier ?? String(payload.carrier ?? offer.provider_offer_id)
-    const route = offer.route ?? String(payload.route ?? 'Flight option')
+    const rawRoute = offer.route ?? String(payload.route ?? 'Flight option')
+    const route = rawRoute.replace(/\s*->\s*/g, ' → ')
+    const isEstimated =
+      offer.provider === 'estimated' ||
+      offer.provider_offer_id.startsWith('estimated-') ||
+      payload.is_estimated === true ||
+      (offer.provider === 'mock' && !offer.provider_offer_id.startsWith('sky-flight-'))
     const price = offer.price_usd ?? Number(payload.price_usd ?? NaN)
     const currency = offer.currency ?? 'USD'
     const stopsText = typeof offer.stops === 'number' ? `${offer.stops} stop${offer.stops === 1 ? '' : 's'}` : null
@@ -393,6 +399,11 @@ export default function TripDetailsPage() {
             {selected ? 'Selected' : 'Select'}
           </div>
         </div>
+        {isEstimated ? (
+          <div className="mt-2 inline-flex rounded-full border border-amber-400/40 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[11px] font-medium text-amber-700 dark:text-amber-300">
+            Estimated — live prices unavailable
+          </div>
+        ) : null}
         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-[color:var(--body-muted)]">
           {timeText ? <span>{timeText}</span> : null}
           {offer.depart_date ? <span>{offer.depart_date}</span> : null}
@@ -409,6 +420,11 @@ export default function TripDetailsPage() {
     const payload = offer.raw_payload as Record<string, unknown>
     const name = offer.hotel_name ?? String(payload.name ?? offer.provider_offer_id)
     const area = offer.area ?? String(payload.area ?? 'Stay option')
+    const isEstimated =
+      offer.provider === 'estimated' ||
+      offer.provider_offer_id.startsWith('estimated-') ||
+      payload.is_estimated === true ||
+      (offer.provider === 'mock' && !offer.provider_offer_id.startsWith('booking-hotel-'))
     const total = offer.total_usd ?? Number(payload.total_usd ?? NaN)
     const nightly = offer.nightly_usd ?? Number(payload.nightly_usd ?? NaN)
     const nightsText = typeof offer.nights === 'number' && offer.nights > 0 ? `${offer.nights} night${offer.nights === 1 ? '' : 's'}` : null
@@ -448,6 +464,11 @@ export default function TripDetailsPage() {
             {selected ? 'Selected' : 'Select'}
           </div>
         </div>
+        {isEstimated ? (
+          <div className="mt-2 inline-flex rounded-full border border-amber-400/40 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[11px] font-medium text-amber-700 dark:text-amber-300">
+            Estimated — live prices unavailable
+          </div>
+        ) : null}
         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-[color:var(--body-muted)]">
           {nightsText ? <span>{nightsText}</span> : null}
           {ratingText ? <span>{ratingText}</span> : null}

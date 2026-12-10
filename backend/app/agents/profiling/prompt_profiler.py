@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import logging
+from typing import Any
 
 from app.agents.memory.store import MemoryStore
 from app.agents.profiling.base import ProfilingModule
@@ -11,12 +14,46 @@ from app.utils.budget_parser import (
     normalize_budget_to_usd,
     parse_budget_from_prompt,
 )
+from app.utils.prompt_parser import compute_days_from_dates, parse_prompt_fields
 
 logger = logging.getLogger(__name__)
 
 
+def _resolve_budget_from_llm(
+    parsed_json: dict[str, Any],
+    prompt: str,
+) -> tuple[int | None, str | None, int | None]:
+    raw_budget = parsed_json.get("budget")
+    if isinstance(raw_budget, str) and raw_budget.strip():
+        re_parsed = parse_budget_from_prompt(
+            f"budget {raw_budget}",
+            inr_per_usd=settings.fx_inr_per_usd,
+            eur_per_usd=settings.fx_eur_per_usd,
+            gbp_per_usd=settings.fx_gbp_per_usd,
+        )
+        if re_parsed is not None:
+            return re_parsed.amount, re_parsed.currency, re_parsed.amount_usd
+    elif isinstance(raw_budget, (int, float)) and not isinstance(raw_budget, bool) and raw_budget > 0:
+        raw_cur = parsed_json.get("currency")
+        resolved_cur = (
+            str(raw_cur).strip().upper()
+            if isinstance(raw_cur, str) and raw_cur.strip()
+            else extract_currency_from_text(prompt) or "INR"
+        )
+        budget_amount = int(round(raw_budget))
+        budget_usd = normalize_budget_to_usd(
+            budget_amount,
+            resolved_cur,
+            inr_per_usd=settings.fx_inr_per_usd,
+            eur_per_usd=settings.fx_eur_per_usd,
+            gbp_per_usd=settings.fx_gbp_per_usd,
+        )
+        return budget_amount, resolved_cur, budget_usd
+    return None, None, None
+
+
 class PromptProfiler(ProfilingModule):
-    """Profiles user prompts into normalized trip constraints using Claude + deterministic budget parsing."""
+    """Profiles user prompts into normalized trip constraints using deterministic parsing + LLM gap filling."""
 
     async def run(
         self,
@@ -29,6 +66,7 @@ class PromptProfiler(ProfilingModule):
         normalized = run.prompt.strip().lower()
         is_stays_request = normalized.startswith("find stays") or normalized.startswith("search stays")
 
+        parsed_prompt = parse_prompt_fields(run.prompt)
         parsed_budget = parse_budget_from_prompt(
             run.prompt,
             inr_per_usd=settings.fx_inr_per_usd,
@@ -37,7 +75,6 @@ class PromptProfiler(ProfilingModule):
         )
 
         user_prompt = run.prompt
-
         context_blocks = []
         if past_preferences:
             prefs_str = "\n".join([f"- {k}: {v}" for k, v in past_preferences.items()])
@@ -54,104 +91,90 @@ class PromptProfiler(ProfilingModule):
             user_prompt=user_prompt,
         )
 
-        if not parsed_json:
+        llm_failed = not parsed_json
+        if llm_failed:
             memory_store.emit(
                 run_id=run.run_id,
                 agent_name="Prompt Parser",
                 event_type="llm_error",
-                content="Failed to parse prompt constraints with LLM. Falling back to safe defaults.",
+                content="Failed to parse prompt constraints with LLM. Falling back to deterministic parser and safe defaults.",
             )
-            constraints = TripConstraints(
-                origin=None,
-                destination=None,
-                days=3,
-                budget_usd=parsed_budget.amount_usd if parsed_budget else None,
-                budget_amount=parsed_budget.amount if parsed_budget else None,
-                budget_currency=parsed_budget.currency if parsed_budget else None,
-                intent_flags={
-                    "stays_request": is_stays_request,
-                    "has_budget": parsed_budget is not None,
-                    "has_dates": False,
-                },
-            )
+            parsed_json = {}
+
+        llm_origin = parsed_json.get("origin") if isinstance(parsed_json.get("origin"), str) and parsed_json.get("origin").strip() else None
+        llm_destination = parsed_json.get("destination") if isinstance(parsed_json.get("destination"), str) and parsed_json.get("destination").strip() else None
+
+        origin = parsed_prompt.origin or llm_origin
+        destination = parsed_prompt.destination or llm_destination
+
+        llm_dates: dict[str, str] = {}
+        raw_dates = parsed_json.get("dates")
+        if isinstance(raw_dates, dict):
+            depart = raw_dates.get("depart") or raw_dates.get("departure")
+            return_date = raw_dates.get("return") or raw_dates.get("return_date")
+            if isinstance(depart, str) and depart:
+                llm_dates["depart"] = depart
+            if isinstance(return_date, str) and return_date:
+                llm_dates["return"] = return_date
+
+        # Deterministic dates always win over LLM guesses.
+        dates = {**llm_dates, **parsed_prompt.dates}
+
+        computed_days = compute_days_from_dates(dates.get("depart"), dates.get("return"))
+        llm_days = parsed_json.get("days")
+        llm_days_int = llm_days if isinstance(llm_days, int) and not isinstance(llm_days, bool) and llm_days > 0 else None
+        days = parsed_prompt.days or computed_days or llm_days_int or 3
+
+        llm_group_size = parsed_json.get("group_size")
+        llm_travelers = (
+            llm_group_size
+            if isinstance(llm_group_size, int) and not isinstance(llm_group_size, bool) and llm_group_size > 0
+            else None
+        )
+        travelers = parsed_prompt.travelers or llm_travelers or 1
+
+        if parsed_prompt.interests:
+            interests = list(parsed_prompt.interests)
+        elif isinstance(parsed_json.get("interests"), list):
+            interests = [str(item).strip() for item in parsed_json["interests"] if str(item).strip()]
         else:
-            origin = parsed_json.get("origin")
-            destination = parsed_json.get("destination")
-            days = parsed_json.get("days") or 3
+            interests = []
 
-            budget_amount: int | None = None
-            budget_currency: str | None = None
-            budget_usd: int | None = None
+        if parsed_budget is not None:
+            budget_amount = parsed_budget.amount
+            budget_currency = parsed_budget.currency
+            budget_usd = parsed_budget.amount_usd
+        else:
+            budget_amount, budget_currency, budget_usd = _resolve_budget_from_llm(parsed_json, run.prompt)
 
-            if parsed_budget is not None:
-                budget_amount = parsed_budget.amount
-                budget_currency = parsed_budget.currency
-                budget_usd = parsed_budget.amount_usd
-            else:
-                raw_budget = parsed_json.get("budget")
-                if isinstance(raw_budget, str) and raw_budget.strip():
-                    re_parsed = parse_budget_from_prompt(
-                        f"budget {raw_budget}",
-                        inr_per_usd=settings.fx_inr_per_usd,
-                        eur_per_usd=settings.fx_eur_per_usd,
-                        gbp_per_usd=settings.fx_gbp_per_usd,
-                    )
-                    if re_parsed is not None:
-                        budget_amount = re_parsed.amount
-                        budget_currency = re_parsed.currency
-                        budget_usd = re_parsed.amount_usd
-                elif isinstance(raw_budget, (int, float)) and not isinstance(raw_budget, bool) and raw_budget > 0:
-                    raw_cur = parsed_json.get("currency")
-                    resolved_cur = (
-                        str(raw_cur).strip().upper()
-                        if isinstance(raw_cur, str) and raw_cur.strip()
-                        else extract_currency_from_text(run.prompt) or "INR"
-                    )
-                    budget_amount = int(round(raw_budget))
-                    budget_currency = resolved_cur
-                    budget_usd = normalize_budget_to_usd(
-                        budget_amount,
-                        budget_currency,
-                        inr_per_usd=settings.fx_inr_per_usd,
-                        eur_per_usd=settings.fx_eur_per_usd,
-                        gbp_per_usd=settings.fx_gbp_per_usd,
-                    )
+        intent_flags: dict[str, Any] = {
+            "stays_request": is_stays_request,
+            "has_budget": budget_usd is not None,
+            "has_dates": len(dates) > 0,
+        }
+        if isinstance(parsed_json.get("travel_style"), str) and parsed_json["travel_style"].strip():
+            intent_flags["travel_style"] = parsed_json["travel_style"].strip()
 
-            interests = parsed_json.get("interests") or []
-            raw_dates = parsed_json.get("dates")
-            dates: dict[str, str] = {}
-            if isinstance(raw_dates, dict):
-                depart = raw_dates.get("depart") or raw_dates.get("departure")
-                return_date = raw_dates.get("return") or raw_dates.get("return_date")
-                if isinstance(depart, str) and depart:
-                    dates["depart"] = depart
-                if isinstance(return_date, str) and return_date:
-                    dates["return"] = return_date
-
-            intent_flags = {
-                "stays_request": is_stays_request,
-                "has_budget": budget_usd is not None,
-                "has_dates": len(dates) > 0,
-            }
-
-            constraints = TripConstraints(
-                origin=origin,
-                destination=destination,
-                days=days,
-                budget_usd=budget_usd,
-                budget_amount=budget_amount,
-                budget_currency=budget_currency,
-                interests=interests,
-                dates=dates,
-                intent_flags=intent_flags,
-            )
-
-            if "travel_style" in parsed_json:
-                constraints.intent_flags["travel_style"] = parsed_json["travel_style"]
+        constraints = TripConstraints(
+            origin=origin,
+            destination=destination,
+            days=days,
+            budget_usd=budget_usd,
+            budget_amount=budget_amount,
+            budget_currency=budget_currency,
+            interests=interests,
+            dates=dates,
+            intent_flags=intent_flags,
+            travelers=travelers,
+        )
 
         payload = {
+            "origin": constraints.origin,
             "destination": constraints.destination,
             "days": constraints.days,
+            "dates": constraints.dates,
+            "travelers": constraints.travelers,
+            "interests": constraints.interests,
             "budget": constraints.budget_usd,
             "budget_usd": constraints.budget_usd,
             "budget_amount": constraints.budget_amount,
@@ -166,7 +189,11 @@ class PromptProfiler(ProfilingModule):
             run_id=run.run_id,
             agent_name="Prompt Parser",
             event_type="profiling_complete",
-            content="Extracted trip constraints using Claude",
+            content=(
+                "Extracted trip constraints using deterministic parser"
+                if llm_failed
+                else "Extracted trip constraints"
+            ),
             payload=payload,
         )
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -11,6 +12,7 @@ from app.agents.shared.contracts import ActionArtifact, ExecutionPlan, FlightOpt
 from app.agents.shared.llm_client import async_call_claude
 from app.agents.shared.prompt_templates import FLIGHT_ACTION_SYSTEM
 from app.agents.shared.provider_cache import FLIGHT_SEARCH_TTL, LOOKUP_TTL, cached
+from app.agents.shared.rapidapi_retry import rapidapi_get_with_backoff
 from app.agents.memory.store import MemoryStore
 from app.settings import settings
 
@@ -47,6 +49,7 @@ def _estimated_flights(
             "stops": 1,
             "price_usd": base_price,
             "note": "Best balance of price and arrival timing.",
+            "is_estimated": True,
         },
         {
             "id": "estimated-flight-direct",
@@ -59,6 +62,7 @@ def _estimated_flights(
             "stops": 0,
             "price_usd": int(base_price * 1.18),
             "note": "Less airport time if the fare stays within budget.",
+            "is_estimated": True,
         },
         {
             "id": "estimated-flight-value",
@@ -71,6 +75,7 @@ def _estimated_flights(
             "stops": 1,
             "price_usd": int(base_price * 0.9),
             "note": "Cheapest estimate, with a longer transfer window.",
+            "is_estimated": True,
         },
     ]
 
@@ -105,27 +110,30 @@ def _normalize_provider_flight_options(
 
 
 async def _resolve_sky_id(client: httpx.AsyncClient, city: str, headers: dict[str, str]) -> tuple[str, str]:
-    """Resolve a city name to Skyscanner skyId + entityId via the searchAirport endpoint."""
+    """Resolve a city name or airport/city code to Skyscanner skyId + entityId via searchAirport."""
     async def resolve() -> tuple[str, str]:
-        resp = await client.get(
+        resp = await rapidapi_get_with_backoff(
+            client,
             _SKY_AIRPORT_URL,
             headers=headers,
             params={"query": city, "locale": "en-US"},
         )
-        resp.raise_for_status()
         data = resp.json().get("data")
-        if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+        if not isinstance(data, list) or not data:
             raise ValueError(f"No airport results for '{city}'")
 
-        airport = data[0]
-        navigation = airport.get("navigation")
-        relevant_params = navigation.get("relevantFlightParams") if isinstance(navigation, dict) else None
-        identifiers = relevant_params if isinstance(relevant_params, dict) else airport
-        sky_id = identifiers.get("skyId")
-        entity_id = identifiers.get("entityId")
-        if not isinstance(sky_id, str) or not isinstance(entity_id, str):
-            raise ValueError(f"Airport results for '{city}' did not contain flight identifiers")
-        return sky_id, entity_id
+        for airport in data:
+            if not isinstance(airport, dict):
+                continue
+            navigation = airport.get("navigation")
+            relevant_params = navigation.get("relevantFlightParams") if isinstance(navigation, dict) else None
+            identifiers = relevant_params if isinstance(relevant_params, dict) else airport
+            sky_id = identifiers.get("skyId")
+            entity_id = identifiers.get("entityId")
+            if isinstance(sky_id, str) and sky_id and isinstance(entity_id, str) and entity_id:
+                return sky_id, entity_id
+
+        raise ValueError(f"Airport results for '{city}' did not contain flight identifiers")
 
     return await cached(("sky_id", city.strip().lower()), LOOKUP_TTL, resolve)
 
@@ -149,8 +157,9 @@ async def _fetch_flights_uncached(
     }
 
     async with httpx.AsyncClient(timeout=_SKY_TIMEOUT) as client:
-        # Step 1 — resolve both cities to skyId / entityId
+        # Step 1 — resolve both cities/codes to skyId / entityId with a short gap to avoid burst 429s
         origin_sky_id, origin_entity_id = await _resolve_sky_id(client, origin, headers)
+        await asyncio.sleep(0.75)
         dest_sky_id, dest_entity_id = await _resolve_sky_id(client, destination, headers)
 
         # Step 2 — search flights
@@ -168,12 +177,12 @@ async def _fetch_flights_uncached(
         if return_date:
             params["returnDate"] = return_date
 
-        resp = await client.get(
+        resp = await rapidapi_get_with_backoff(
+            client,
             _SKY_FLIGHTS_URL,
             headers=headers,
             params=params,
         )
-        resp.raise_for_status()
         body = resp.json()
         if not isinstance(body, dict):
             raise ValueError("Sky Scrapper returned an invalid flight-search response")
@@ -204,8 +213,10 @@ async def _fetch_flights_uncached(
                 logger.warning("Sky Scrapper flight search remained incomplete after %d polls", poll_count)
                 break
 
+            await asyncio.sleep(1.0)
             try:
-                incomplete_resp = await client.get(
+                incomplete_resp = await rapidapi_get_with_backoff(
+                    client,
                     _SKY_INCOMPLETE_URL,
                     headers=headers,
                     params={
@@ -215,7 +226,6 @@ async def _fetch_flights_uncached(
                         "market": "en-US",
                     },
                 )
-                incomplete_resp.raise_for_status()
                 next_body = incomplete_resp.json()
             except (httpx.HTTPError, ValueError) as exc:
                 logger.warning("Sky Scrapper incomplete-search poll failed; keeping available results: %s", exc)
@@ -324,6 +334,7 @@ class FlightAction(ActionModule):
                         destination=destination,
                         depart_date=depart_date,
                         return_date=return_date,
+                        adults=constraints.travelers,
                     )
                     if not provider_flights:
                         raise ValueError("Sky Scrapper returned no itineraries")
