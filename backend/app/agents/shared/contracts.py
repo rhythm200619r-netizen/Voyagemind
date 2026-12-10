@@ -16,9 +16,22 @@ class ModuleName(str, Enum):
 
 
 class RunMode(str, Enum):
-    TRAVEL = "travel"
+    FLIGHTS = "flights"
     STAYS = "stays"
-    MOCK = "mock"
+    FULL = "full"
+
+
+def normalize_run_mode(value: Any) -> RunMode:
+    """Normalize a raw run mode value to flights, stays, or full."""
+    if isinstance(value, RunMode):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized == "flights":
+            return RunMode.FLIGHTS
+        if normalized == "stays":
+            return RunMode.STAYS
+    return RunMode.FULL
 
 
 class RunStatus(str, Enum):
@@ -53,7 +66,7 @@ class RunContext:
     run_id: str
     prompt: str
     user_id: str | None = None
-    mode: RunMode = RunMode.TRAVEL
+    mode: RunMode = RunMode.FULL
     status: RunStatus = RunStatus.QUEUED
     metadata: dict[str, Any] = field(default_factory=dict)
     started_at_utc: datetime = field(default_factory=lambda: datetime.now(timezone.utc))

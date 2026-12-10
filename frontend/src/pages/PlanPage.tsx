@@ -88,7 +88,7 @@ export default function PlanPage() {
     setError(null)
 
     try {
-      const data = await createRun(trimmedPrompt, null, persona.trim() || null)
+      const data = await createRun(trimmedPrompt, null, persona.trim() || null, 'full')
       try {
         window.sessionStorage.removeItem(PENDING_PROMPT_KEY)
         window.sessionStorage.removeItem(PENDING_PERSONA_KEY)

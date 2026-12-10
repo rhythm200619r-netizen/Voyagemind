@@ -27,7 +27,7 @@ export default function FlightsPage() {
     setError(null)
 
     try {
-      const data = await createRun(params.prompt)
+      const data = await createRun(params.prompt, null, null, 'flights')
       navigate(`/trips/${data.run_id}`)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

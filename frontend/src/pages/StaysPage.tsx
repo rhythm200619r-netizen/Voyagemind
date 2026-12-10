@@ -27,7 +27,7 @@ export default function StaysPage() {
     setError(null)
 
     try {
-      const data = await createRun(params.prompt)
+      const data = await createRun(params.prompt, null, null, 'stays')
       navigate(`/trips/${data.run_id}`)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

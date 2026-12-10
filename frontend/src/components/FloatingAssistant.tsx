@@ -79,7 +79,7 @@ export default function FloatingAssistant() {
       const extra = prompt.trim()
       if (extra) parts.push(extra)
 
-      const data = await createRun(parts.join(' '))
+      const data = await createRun(parts.join(' '), null, null, 'full')
       setIsOpen(false)
       setPrompt('')
       setBudget('')

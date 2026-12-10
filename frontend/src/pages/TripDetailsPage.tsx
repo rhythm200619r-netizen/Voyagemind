@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 
 import { useAuth } from '../auth/AuthContext'
 import AgentEventFeed from '../components/AgentEventFeed'
-import { bookRun, getRun, getRunOffers } from '../lib/api'
+import { bookRun, getRun, getRunOffers, normalizeBookingMode, type BookingMode } from '../lib/api'
 import { supabase, supabaseConfigError } from '../supabase'
 import { formatBudgetDisplay, type AgentEvent } from '../lib/agentEvents'
 
@@ -13,6 +13,7 @@ type AgentRunRow = {
   created_at: string
   prompt: string | Record<string, unknown>
   status: string
+  metadata?: Record<string, unknown> | null
   booked: boolean
   booked_at: string | null
   selected_flight_offer_id: string | null
@@ -281,6 +282,11 @@ export default function TripDetailsPage() {
   }, [canRead, runId, user])
 
   const isBooked = Boolean(run?.booked)
+  const bookingMode: BookingMode = normalizeBookingMode(run?.metadata?.mode)
+  const showFlights = bookingMode !== 'stays'
+  const showHotels = bookingMode !== 'flights'
+  const hasRequiredSelections =
+    (!showFlights || Boolean(selectedFlightOfferId)) && (!showHotels || Boolean(selectedHotelOfferId))
   const selectedFlightOffer = offers?.flight_offers.find((offer) => offer.id === selectedFlightOfferId) ?? null
   const selectedHotelOffer = offers?.hotel_offers.find((offer) => offer.id === selectedHotelOfferId) ?? null
 
@@ -308,8 +314,14 @@ export default function TripDetailsPage() {
 
   async function handleBookTrip() {
     if (!run) return
-    if (!selectedFlightOfferId || !selectedHotelOfferId) {
-      setBookingError('Select one flight and one hotel before booking.')
+    if (!hasRequiredSelections) {
+      setBookingError(
+        bookingMode === 'flights'
+          ? 'Select a flight before booking.'
+          : bookingMode === 'stays'
+            ? 'Select a stay before booking.'
+            : 'Select one flight and one hotel before booking.',
+      )
       return
     }
 
@@ -318,7 +330,11 @@ export default function TripDetailsPage() {
     setBookingMessage(null)
 
     try {
-      const result = await bookRun(runId, selectedFlightOfferId, selectedHotelOfferId)
+      const result = await bookRun(
+        runId,
+        showFlights ? selectedFlightOfferId : null,
+        showHotels ? selectedHotelOfferId : null,
+      )
       setRun((prev) =>
         prev
           ? {
@@ -499,7 +515,13 @@ export default function TripDetailsPage() {
             My Trips
           </Link>
         </div>
-        <div className="text-sm text-[color:var(--body-muted)]">Review the itinerary, compare options, and lock your booking.</div>
+        <div className="text-sm text-[color:var(--body-muted)]">
+          {bookingMode === 'flights'
+            ? 'Compare flight options and lock your booking.'
+            : bookingMode === 'stays'
+              ? 'Review the itinerary, compare stay options, and lock your booking.'
+              : 'Review the itinerary, compare options, and lock your booking.'}
+        </div>
       </section>
 
       {error ? <div className="vm-alert-error p-3 text-sm">{error}</div> : null}
@@ -544,8 +566,20 @@ export default function TripDetailsPage() {
 
       <section className="theme-surface-strong grid gap-4 rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="display text-lg font-bold text-[color:var(--page-text)]">Choose flights and stay</h2>
-          <span className="font-mono text-xs text-[color:var(--body-muted)]">Select one of each to continue</span>
+          <h2 className="display text-lg font-bold text-[color:var(--page-text)]">
+            {bookingMode === 'flights'
+              ? 'Choose your flight'
+              : bookingMode === 'stays'
+                ? 'Choose your stay'
+                : 'Choose flights and stay'}
+          </h2>
+          <span className="font-mono text-xs text-[color:var(--body-muted)]">
+            {bookingMode === 'flights'
+              ? 'Select a flight to continue'
+              : bookingMode === 'stays'
+                ? 'Select a stay to continue'
+                : 'Select one of each to continue'}
+          </span>
         </div>
 
         {run?.booked ? (
@@ -579,29 +613,45 @@ export default function TripDetailsPage() {
               <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
                 Selection
               </div>
-              <div className="mt-1 text-sm text-[color:var(--page-text)]">Pick one flight and one stay, then confirm.</div>
+              <div className="mt-1 text-sm text-[color:var(--page-text)]">
+                {bookingMode === 'flights'
+                  ? 'Pick a flight, then confirm.'
+                  : bookingMode === 'stays'
+                    ? 'Pick a stay, then confirm.'
+                    : 'Pick one flight and one stay, then confirm.'}
+              </div>
             </div>
             <button
               type="button"
               onClick={handleBookTrip}
-              disabled={isBooked || isBooking || !selectedFlightOfferId || !selectedHotelOfferId}
+              disabled={isBooked || isBooking || !hasRequiredSelections}
               className="vm-primary-button shrink-0 px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isBooked ? 'Booked' : isBooking ? 'Booking...' : 'Confirm booking'}
             </button>
           </div>
 
-          <div className="grid gap-2 text-sm text-[color:var(--body-muted)] sm:grid-cols-2">
-            <div>
-              Flight: <span className="font-medium text-[color:var(--page-text)]">{selectedFlightOffer ? selectedFlightOffer.carrier ?? selectedFlightOffer.provider_offer_id : 'Select a flight'}</span>
-            </div>
-            <div>
-              Hotel: <span className="font-medium text-[color:var(--page-text)]">{selectedHotelOffer ? selectedHotelOffer.hotel_name ?? selectedHotelOffer.provider_offer_id : 'Select a hotel'}</span>
-            </div>
+          <div className={`grid gap-2 text-sm text-[color:var(--body-muted)] ${bookingMode === 'full' ? 'sm:grid-cols-2' : ''}`}>
+            {showFlights ? (
+              <div>
+                Flight: <span className="font-medium text-[color:var(--page-text)]">{selectedFlightOffer ? selectedFlightOffer.carrier ?? selectedFlightOffer.provider_offer_id : 'Select a flight'}</span>
+              </div>
+            ) : null}
+            {showHotels ? (
+              <div>
+                Hotel: <span className="font-medium text-[color:var(--page-text)]">{selectedHotelOffer ? selectedHotelOffer.hotel_name ?? selectedHotelOffer.provider_offer_id : 'Select a hotel'}</span>
+              </div>
+            ) : null}
           </div>
 
-          {!selectedFlightOfferId || !selectedHotelOfferId ? (
-            <div className="font-mono text-xs text-[color:var(--body-muted)]">Confirm booking turns on after both selections are made.</div>
+          {!hasRequiredSelections ? (
+            <div className="font-mono text-xs text-[color:var(--body-muted)]">
+              {bookingMode === 'flights'
+                ? 'Confirm booking turns on after a flight is selected.'
+                : bookingMode === 'stays'
+                  ? 'Confirm booking turns on after a stay is selected.'
+                  : 'Confirm booking turns on after both selections are made.'}
+            </div>
           ) : null}
 
           {run?.booked_at ? (
@@ -613,48 +663,58 @@ export default function TripDetailsPage() {
 
         {offers ? (
           <div className="grid gap-5">
-            <div className="grid gap-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
-                  Flights
+            {showFlights ? (
+              <div className="grid gap-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                    Flights
+                  </div>
+                  <div className="text-xs text-[color:var(--body-muted)]">Pick one flight option</div>
                 </div>
-                <div className="text-xs text-[color:var(--body-muted)]">Pick one flight option</div>
+                {offers.flight_offers.length > 0 ? (
+                  <div className="grid gap-2.5">
+                    {offers.flight_offers.map((offer) => renderFlightCard(offer))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-[var(--surface-border)] p-3.5 text-sm text-[color:var(--body-muted)]">
+                    Flight options are still being prepared for this trip.
+                  </div>
+                )}
               </div>
-              {offers.flight_offers.length > 0 ? (
-                <div className="grid gap-2.5">
-                  {offers.flight_offers.map((offer) => renderFlightCard(offer))}
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-[var(--surface-border)] p-3.5 text-sm text-[color:var(--body-muted)]">
-                  Flight options are still being prepared for this trip.
-                </div>
-              )}
-            </div>
+            ) : null}
 
-            <div className="grid gap-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
-                  Hotels
+            {showHotels ? (
+              <div className="grid gap-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                    Hotels
+                  </div>
+                  <div className="text-xs text-[color:var(--body-muted)]">Pick one stay option</div>
                 </div>
-                <div className="text-xs text-[color:var(--body-muted)]">Pick one stay option</div>
+                {offers.hotel_offers.length > 0 ? (
+                  <div className="grid gap-2.5">
+                    {offers.hotel_offers.map((offer) => renderHotelCard(offer))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-[var(--surface-border)] p-3.5 text-sm text-[color:var(--body-muted)]">
+                    Stay options are still being prepared for this trip.
+                  </div>
+                )}
               </div>
-              {offers.hotel_offers.length > 0 ? (
-                <div className="grid gap-2.5">
-                  {offers.hotel_offers.map((offer) => renderHotelCard(offer))}
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-[var(--surface-border)] p-3.5 text-sm text-[color:var(--body-muted)]">
-                  Stay options are still being prepared for this trip.
-                </div>
-              )}
-            </div>
+            ) : null}
 
             <div className="grid gap-2 rounded-2xl border border-[var(--surface-border)] p-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
                   Selections
                 </div>
-                <div className="text-xs text-[color:var(--body-muted)]">Your selected flight and stay appear above</div>
+                <div className="text-xs text-[color:var(--body-muted)]">
+                  {bookingMode === 'flights'
+                    ? 'Your selected flight appears above'
+                    : bookingMode === 'stays'
+                      ? 'Your selected stay appears above'
+                      : 'Your selected flight and stay appear above'}
+                </div>
               </div>
             </div>
           </div>

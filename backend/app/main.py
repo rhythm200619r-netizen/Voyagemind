@@ -21,6 +21,7 @@ from app.agents.action.flight_action import _estimated_flights
 from app.agents.action.hotel_action import _estimated_hotels
 from app.agents.orchestrator import run_orchestration
 from app.agents.memory import MemoryStore
+from app.agents.shared.contracts import normalize_run_mode
 from app.auth import get_user_id_from_auth_header as _get_user_id_from_auth_header
 from app.routers.chat import router as chat_router
 from app.routers.search import router as search_router
@@ -41,10 +42,14 @@ app.add_middleware(
 )
 
 
+BookingMode = Literal["flights", "stays", "full"]
+
+
 class CreateRunRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     user_id: str | None = None
     orchestrator_persona: str | None = None
+    mode: BookingMode | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -197,19 +202,25 @@ class RunOffersResponse(BaseModel):
 
 
 class BookRunRequest(BaseModel):
-    flight_offer_id: str = Field(..., min_length=1)
-    hotel_offer_id: str = Field(..., min_length=1)
+    flight_offer_id: str | None = Field(default=None, min_length=1)
+    hotel_offer_id: str | None = Field(default=None, min_length=1)
 
 
 class BookRunResponse(BaseModel):
     run_id: str
     booked: bool
     booked_at: str | None = None
-    flight_offer_id: str
-    hotel_offer_id: str
+    flight_offer_id: str | None = None
+    hotel_offer_id: str | None = None
 
 
-def _backfill_estimated_offers_for_empty_run(*, supabase: Any, run_id: str, user_id: str) -> None:
+def _backfill_estimated_offers_for_empty_run(
+    *,
+    supabase: Any,
+    run_id: str,
+    user_id: str,
+    mode: BookingMode = "full",
+) -> None:
     result = (
         supabase.table("agent_events")
         .select("payload")
@@ -228,30 +239,42 @@ def _backfill_estimated_offers_for_empty_run(*, supabase: Any, run_id: str, user
     nights = max(days - 1, 1)
 
     memory = MemoryStore(supabase=supabase)
-    memory.persist_flight_offers(
-        run_id=run_id,
-        user_id=user_id,
-        destination=destination,
-        flight_options=_estimated_flights(
-            origin="Your city",
+    if mode != "stays":
+        flight_budget = (
+            budget
+            if mode == "flights" and isinstance(budget, int)
+            else (int(budget * 0.4) if isinstance(budget, int) else None)
+        )
+        memory.persist_flight_offers(
+            run_id=run_id,
+            user_id=user_id,
             destination=destination,
-            depart_date="",
-            return_date=None,
-            flight_budget=int(budget * 0.4) if isinstance(budget, int) else None,
-        ),
-    )
-    memory.persist_hotel_offers(
-        run_id=run_id,
-        user_id=user_id,
-        destination=destination,
-        hotel_options=_estimated_hotels(
+            flight_options=_estimated_flights(
+                origin="Your city",
+                destination=destination,
+                depart_date="",
+                return_date=None,
+                flight_budget=flight_budget,
+            ),
+        )
+    if mode != "flights":
+        hotel_budget = (
+            budget
+            if mode == "stays" and isinstance(budget, int)
+            else (int(budget * 0.35) if isinstance(budget, int) else None)
+        )
+        memory.persist_hotel_offers(
+            run_id=run_id,
+            user_id=user_id,
             destination=destination,
-            checkin_date="",
-            checkout_date="",
-            nights=nights,
-            hotel_budget=int(budget * 0.35) if isinstance(budget, int) else None,
-        ),
-    )
+            hotel_options=_estimated_hotels(
+                destination=destination,
+                checkin_date="",
+                checkout_date="",
+                nights=nights,
+                hotel_budget=hotel_budget,
+            ),
+        )
 
 
 @app.get("/health")
@@ -313,10 +336,14 @@ def create_run(
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+    raw_mode = req.mode if req.mode is not None else req.metadata.get("mode")
+    run_mode = normalize_run_mode(raw_mode).value
+    metadata = {**(req.metadata or {}), "mode": run_mode}
+
     insert_payload: dict[str, Any] = {
         "prompt": req.prompt,
         "status": "queued",
-        "metadata": req.metadata,
+        "metadata": metadata,
         "user_id": user_id,
     }
     if req.orchestrator_persona:
@@ -328,9 +355,21 @@ def create_run(
 
     run_id = created.data[0]["id"]
 
-    async def safe_runner(supabase_client: Client, run_id_str: str, prompt_str: str, u_id: str | None) -> None:
+    async def safe_runner(
+        supabase_client: Any,
+        run_id_str: str,
+        prompt_str: str,
+        u_id: str | None,
+        mode_str: str,
+    ) -> None:
         try:
-            await run_orchestration(supabase=supabase_client, run_id=run_id_str, prompt=prompt_str, user_id=u_id)
+            await run_orchestration(
+                supabase=supabase_client,
+                run_id=run_id_str,
+                prompt=prompt_str,
+                user_id=u_id,
+                mode=mode_str,
+            )
         except Exception as exc:  # noqa: BLE001
             supabase_client.table("agent_events").insert(
                 {
@@ -343,7 +382,7 @@ def create_run(
             ).execute()
             supabase_client.table("agent_runs").update({"status": "failed"}).eq("id", run_id_str).execute()
 
-    background.add_task(safe_runner, supabase, run_id, req.prompt, user_id)
+    background.add_task(safe_runner, supabase, run_id, req.prompt, user_id, run_mode)
 
     return CreateRunResponse(run_id=run_id)
 
@@ -382,7 +421,7 @@ def get_run_offers(run_id: str, authorization: str | None = Header(default=None)
     try:
         run_check = (
             supabase.table("agent_runs")
-            .select("id,status,booked,booked_at,selected_flight_offer_id,selected_hotel_offer_id")
+            .select("id,status,booked,booked_at,selected_flight_offer_id,selected_hotel_offer_id,metadata")
             .eq("id", run_id)
             .eq("user_id", user_id)
             .maybe_single()
@@ -395,6 +434,8 @@ def get_run_offers(run_id: str, authorization: str | None = Header(default=None)
         raise HTTPException(status_code=404, detail="Run not found")
 
     run_row = run_check.data
+    metadata = run_row.get("metadata") if isinstance(run_row.get("metadata"), dict) else {}
+    run_mode: BookingMode = normalize_run_mode(metadata.get("mode")).value  # type: ignore[assignment]
 
     try:
         flight_rows = (
@@ -428,14 +469,23 @@ def get_run_offers(run_id: str, authorization: str | None = Header(default=None)
         print(f"Error fetching hotel offers: {exc}")
         next_hotel_rows = []
 
-    if (
+    needs_backfill = (
         run_row.get("status") == "completed"
-        and not next_flight_rows
-        and not next_hotel_rows
         and not run_row.get("booked")
-    ):
+        and (
+            (run_mode == "flights" and not next_flight_rows)
+            or (run_mode == "stays" and not next_hotel_rows)
+            or (run_mode == "full" and not next_flight_rows and not next_hotel_rows)
+        )
+    )
+    if needs_backfill:
         try:
-            _backfill_estimated_offers_for_empty_run(supabase=supabase, run_id=run_id, user_id=user_id)
+            _backfill_estimated_offers_for_empty_run(
+                supabase=supabase,
+                run_id=run_id,
+                user_id=user_id,
+                mode=run_mode,
+            )
             flight_rows = (
                 supabase.table("flight_offers")
                 .select(
@@ -521,7 +571,7 @@ def book_run(
 
     run_res = (
         supabase.table("agent_runs")
-        .select("id,booked,booked_at")
+        .select("id,booked,booked_at,metadata")
         .eq("id", run_id)
         .eq("user_id", user_id)
         .maybe_single()
@@ -534,29 +584,48 @@ def book_run(
     if run_row.get("booked"):
         raise HTTPException(status_code=409, detail="This trip is already booked")
 
-    flight_res = (
-        supabase.table("flight_offers")
-        .select("id,run_id,user_id")
-        .eq("id", req.flight_offer_id)
-        .eq("run_id", run_id)
-        .eq("user_id", user_id)
-        .maybe_single()
-        .execute()
-    )
-    if not flight_res.data:
-        raise HTTPException(status_code=400, detail="Selected flight offer does not belong to this trip")
+    metadata = run_row.get("metadata") if isinstance(run_row.get("metadata"), dict) else {}
+    run_mode = normalize_run_mode(metadata.get("mode")).value
+    require_flight = run_mode in ("flights", "full")
+    require_hotel = run_mode in ("stays", "full")
 
-    hotel_res = (
-        supabase.table("hotel_offers")
-        .select("id,run_id,user_id")
-        .eq("id", req.hotel_offer_id)
-        .eq("run_id", run_id)
-        .eq("user_id", user_id)
-        .maybe_single()
-        .execute()
-    )
-    if not hotel_res.data:
-        raise HTTPException(status_code=400, detail="Selected hotel offer does not belong to this trip")
+    flight_offer_id = req.flight_offer_id.strip() if isinstance(req.flight_offer_id, str) and req.flight_offer_id.strip() else None
+    hotel_offer_id = req.hotel_offer_id.strip() if isinstance(req.hotel_offer_id, str) and req.hotel_offer_id.strip() else None
+
+    if require_flight and not flight_offer_id:
+        raise HTTPException(status_code=400, detail="flight_offer_id is required for this booking mode")
+    if require_hotel and not hotel_offer_id:
+        raise HTTPException(status_code=400, detail="hotel_offer_id is required for this booking mode")
+
+    selected_flight_id: str | None = None
+    if require_flight and flight_offer_id:
+        flight_res = (
+            supabase.table("flight_offers")
+            .select("id,run_id,user_id")
+            .eq("id", flight_offer_id)
+            .eq("run_id", run_id)
+            .eq("user_id", user_id)
+            .maybe_single()
+            .execute()
+        )
+        if not flight_res.data:
+            raise HTTPException(status_code=400, detail="Selected flight offer does not belong to this trip")
+        selected_flight_id = flight_offer_id
+
+    selected_hotel_id: str | None = None
+    if require_hotel and hotel_offer_id:
+        hotel_res = (
+            supabase.table("hotel_offers")
+            .select("id,run_id,user_id")
+            .eq("id", hotel_offer_id)
+            .eq("run_id", run_id)
+            .eq("user_id", user_id)
+            .maybe_single()
+            .execute()
+        )
+        if not hotel_res.data:
+            raise HTTPException(status_code=400, detail="Selected hotel offer does not belong to this trip")
+        selected_hotel_id = hotel_offer_id
 
     booked_at = datetime.now(timezone.utc).isoformat()
     update_res = (
@@ -565,8 +634,8 @@ def book_run(
             {
                 "booked": True,
                 "booked_at": booked_at,
-                "selected_flight_offer_id": req.flight_offer_id,
-                "selected_hotel_offer_id": req.hotel_offer_id,
+                "selected_flight_offer_id": selected_flight_id,
+                "selected_hotel_offer_id": selected_hotel_id,
             }
         )
         .eq("id", run_id)
@@ -581,8 +650,8 @@ def book_run(
         run_id=run_id,
         booked=True,
         booked_at=booked_at,
-        flight_offer_id=req.flight_offer_id,
-        hotel_offer_id=req.hotel_offer_id,
+        flight_offer_id=selected_flight_id,
+        hotel_offer_id=selected_hotel_id,
     )
 
 

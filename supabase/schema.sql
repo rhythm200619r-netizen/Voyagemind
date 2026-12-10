@@ -141,10 +141,8 @@ alter table public.agent_runs
   add constraint agent_runs_booked_requires_selected_offers
   check (
     not booked
-    or (
-      selected_flight_offer_id is not null
-      and selected_hotel_offer_id is not null
-    )
+    or selected_flight_offer_id is not null
+    or selected_hotel_offer_id is not null
   );
 
 create index if not exists agent_runs_user_id_booked_created_at_idx

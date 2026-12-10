@@ -40,7 +40,7 @@ export default function OffersPage() {
       return
     }
 
-    const data = await createRun(prompt)
+    const data = await createRun(prompt, null, null, 'full')
     navigate(`/trips/${data.run_id}`)
   }
 

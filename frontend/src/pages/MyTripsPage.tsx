@@ -6,6 +6,7 @@ import { useAuth } from '../auth/AuthContext'
 import Tooltip from '../components/Tooltip'
 import TravelDNACard from '../components/TravelDNACard'
 import { TripCard3D } from '../components/3d/TripCard3D'
+import { normalizeBookingMode } from '../lib/api'
 import { supabase, supabaseConfigError } from '../supabase'
 
 type AgentRunRow = {
@@ -13,6 +14,7 @@ type AgentRunRow = {
   created_at: string
   prompt: string
   status: string
+  metadata?: Record<string, unknown> | null
 }
 
 const containerVariants = {
@@ -69,6 +71,25 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
+function ModeBadge({ mode }: { mode: unknown }) {
+  const normalized = normalizeBookingMode(mode)
+  const label = normalized === 'flights' ? 'Flight' : normalized === 'stays' ? 'Stay' : 'Full trip'
+  const style =
+    normalized === 'flights'
+      ? 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-400/25 dark:bg-sky-500/15 dark:text-sky-300'
+      : normalized === 'stays'
+        ? 'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-400/25 dark:bg-violet-500/15 dark:text-violet-300'
+        : 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-500/25 dark:bg-slate-800/70 dark:text-slate-300'
+
+  return (
+    <span
+      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] ${style}`}
+    >
+      {label}
+    </span>
+  )
+}
+
 export default function MyTripsPage() {
   const { user } = useAuth()
   const [runs, setRuns] = useState<AgentRunRow[]>([])
@@ -102,7 +123,7 @@ export default function MyTripsPage() {
       try {
         const { data, error: fetchErr } = await sb
           .from('agent_runs')
-          .select('id,created_at,prompt,status')
+          .select('id,created_at,prompt,status,metadata')
           .eq('user_id', user.id)
           .eq('booked', true)
           .order('created_at', { ascending: false })
@@ -127,7 +148,7 @@ export default function MyTripsPage() {
           Flight Logbook
         </div>
         <h1 className="display text-3xl font-bold text-[color:var(--page-text)]">My Trips</h1>
-        <p className="max-w-2xl text-sm text-[color:var(--body-muted)]">Confirmed bookings only. Generated runs stay in Trip details until you lock a flight and hotel.</p>
+        <p className="max-w-2xl text-sm text-[color:var(--body-muted)]">Confirmed bookings only. Generated runs stay in Trip details until you lock your booking.</p>
       </section>
 
       {error ? <div className="vm-alert-error p-3 text-sm">{error}</div> : null}
@@ -154,6 +175,7 @@ export default function MyTripsPage() {
 
                       <div className="flex flex-wrap items-center gap-3 text-xs text-[color:var(--body-muted)]">
                         <span className="font-mono">{new Date(run.created_at).toLocaleString()}</span>
+                        <ModeBadge mode={run.metadata?.mode} />
                         <StatusBadge status={run.status} />
                         <Tooltip label={run.id} placement="top">
                           <span className="cursor-help font-mono text-[color:var(--page-text)] underline decoration-dotted decoration-blue-500/40 underline-offset-4">

@@ -7,15 +7,23 @@ from app.agents.action import FlightAction, HotelAction, ItineraryAction, unpack
 from app.agents.memory import MemoryStore
 from app.agents.planning import TripPlanner
 from app.agents.profiling import PromptProfiler
-from app.agents.shared.contracts import RunContext, WorkingState
+from app.agents.shared.contracts import RunContext, RunMode, WorkingState, normalize_run_mode
 
 logger = logging.getLogger(__name__)
 
-async def run_orchestration(*, supabase: Client, run_id: str, prompt: str, user_id: str | None = None) -> None:
+async def run_orchestration(
+    *,
+    supabase: Client,
+    run_id: str,
+    prompt: str,
+    user_id: str | None = None,
+    mode: str | RunMode | None = None,
+) -> None:
     """Thin coordinator: Profiling -> Planning -> Action."""
 
     memory = MemoryStore(supabase=supabase)
     resolved_user_id = user_id or memory.get_run_user_id(run_id=run_id)
+    run_mode = normalize_run_mode(mode if mode is not None else memory.get_run_mode(run_id=run_id))
 
     try:
         memory.set_run_status(run_id=run_id, status="running")
@@ -24,9 +32,16 @@ async def run_orchestration(*, supabase: Client, run_id: str, prompt: str, user_
             agent_name="Orchestrator",
             event_type="run_started",
             content=f"Received prompt: {prompt}",
+            payload={"mode": run_mode.value},
         )
 
-        run_ctx = RunContext(run_id=run_id, prompt=prompt, user_id=resolved_user_id)
+        run_ctx = RunContext(
+            run_id=run_id,
+            prompt=prompt,
+            user_id=resolved_user_id,
+            mode=run_mode,
+            metadata={"mode": run_mode.value},
+        )
         
         past_preferences = {}
         relevant_memories = []
@@ -66,9 +81,12 @@ async def run_orchestration(*, supabase: Client, run_id: str, prompt: str, user_
         state = WorkingState(constraints=constraints, execution_plan=plan)
 
         artifacts = []
-        artifacts.extend(await itinerary_action.run(run=run_ctx, plan=plan, state=state, memory_store=memory))
-        artifacts.extend(await flight_action.run(run=run_ctx, plan=plan, state=state, memory_store=memory))
-        artifacts.extend(await hotel_action.run(run=run_ctx, plan=plan, state=state, memory_store=memory))
+        if run_mode != RunMode.FLIGHTS:
+            artifacts.extend(await itinerary_action.run(run=run_ctx, plan=plan, state=state, memory_store=memory))
+        if run_mode != RunMode.STAYS:
+            artifacts.extend(await flight_action.run(run=run_ctx, plan=plan, state=state, memory_store=memory))
+        if run_mode != RunMode.FLIGHTS:
+            artifacts.extend(await hotel_action.run(run=run_ctx, plan=plan, state=state, memory_store=memory))
         itinerary, flight_options, hotel_options = unpack_action_artifacts(artifacts)
 
         flight_budget = plan.budget_split.get("flight") if plan.budget_split else None
@@ -79,9 +97,11 @@ async def run_orchestration(*, supabase: Client, run_id: str, prompt: str, user_
             hotel_budget=hotel_budget if isinstance(hotel_budget, int) else None,
             flight_options=flight_options,
             hotel_options=hotel_options,
+            mode=run_mode.value,
         )
 
         result_payload = {
+            "mode": run_mode.value,
             "destination": constraints.destination,
             "days": constraints.days,
             "budget": constraints.budget_usd,
@@ -103,18 +123,20 @@ async def run_orchestration(*, supabase: Client, run_id: str, prompt: str, user_
         )
 
         if resolved_user_id:
-            memory.persist_flight_offers(
-                run_id=run_id,
-                user_id=resolved_user_id,
-                destination=constraints.destination,
-                flight_options=flight_options,
-            )
-            memory.persist_hotel_offers(
-                run_id=run_id,
-                user_id=resolved_user_id,
-                destination=constraints.destination,
-                hotel_options=hotel_options,
-            )
+            if run_mode != RunMode.STAYS and flight_options:
+                memory.persist_flight_offers(
+                    run_id=run_id,
+                    user_id=resolved_user_id,
+                    destination=constraints.destination,
+                    flight_options=flight_options,
+                )
+            if run_mode != RunMode.FLIGHTS and hotel_options:
+                memory.persist_hotel_offers(
+                    run_id=run_id,
+                    user_id=resolved_user_id,
+                    destination=constraints.destination,
+                    hotel_options=hotel_options,
+                )
             memory.persist_travel_dna_from_result(run_id=run_id, user_id=resolved_user_id, result_payload=result_payload)
 
         memory.set_run_status(run_id=run_id, status="completed")

@@ -177,6 +177,19 @@ class MemoryStore(MemoryModule):
             return None
         return None
 
+    def get_run_mode(self, *, run_id: str) -> str:
+        """Best-effort lookup of metadata.mode from public.agent_runs."""
+
+        try:
+            run_data = self.supabase.table("agent_runs").select("metadata").eq("id", run_id).maybe_single().execute()
+            if run_data.data and isinstance(run_data.data.get("metadata"), dict):
+                raw = run_data.data["metadata"].get("mode")
+                if raw in ("flights", "stays", "full"):
+                    return str(raw)
+        except Exception:
+            return "full"
+        return "full"
+
     def set_run_status(self, *, run_id: str, status: str) -> None:
         """Update agent_runs.status (queued/running/completed/failed)."""
 
@@ -192,14 +205,20 @@ class MemoryStore(MemoryModule):
     ) -> None:
         """Emit scripted MVP narration events that occur before action execution."""
 
-        is_stays_request = bool(constraints.intent_flags.get("stays_request", False))
+        raw_mode = constraints.intent_flags.get("mode")
+        if raw_mode in ("flights", "stays", "full"):
+            mode = str(raw_mode)
+        elif constraints.intent_flags.get("stays_request", False):
+            mode = "stays"
+        else:
+            mode = "full"
 
         self.emit(
             run_id=run_id,
             agent_name="Orchestrator",
             event_type="agent_task",
             content="Delegating tasks to specialist agents",
-            payload={"mode": "stays" if is_stays_request else "travel"},
+            payload={"mode": mode},
         )
         if pacing:
             time.sleep(0.4)
@@ -209,7 +228,7 @@ class MemoryStore(MemoryModule):
             agent_name="Prompt Parser",
             event_type="agent_report",
             content="Extracting key trip constraints",
-            payload={"signals": {"stays_request": is_stays_request}},
+            payload={"signals": {"mode": mode, "stays_request": mode == "stays"}},
         )
         if pacing:
             time.sleep(0.5)
@@ -228,7 +247,33 @@ class MemoryStore(MemoryModule):
         if pacing:
             time.sleep(0.2)
 
-        if is_stays_request:
+        if mode in ("flights", "full"):
+            self.emit(
+                run_id=run_id,
+                agent_name="Flight Negotiator",
+                event_type="agent_task",
+                content="Propose flight windows and booking heuristics",
+                payload={"deliverable": "flight windows + tips"},
+            )
+            if pacing:
+                time.sleep(0.8)
+            self.emit(
+                run_id=run_id,
+                agent_name="Flight Negotiator",
+                event_type="agent_report",
+                content="Prepared flight-window assumptions and booking tips",
+                payload={
+                    "tips": [
+                        "Prefer morning arrivals to maximize Day 1",
+                        "Leave a 2–3h buffer for airport transfers",
+                        "If budget is tight: be flexible by ±1 day",
+                    ]
+                },
+            )
+            if pacing:
+                time.sleep(0.5)
+
+        if mode in ("stays", "full"):
             self.emit(
                 run_id=run_id,
                 agent_name="Accommodation Scout",
@@ -253,50 +298,25 @@ class MemoryStore(MemoryModule):
             )
             if pacing:
                 time.sleep(0.5)
-        else:
-            self.emit(
-                run_id=run_id,
-                agent_name="Flight Negotiator",
-                event_type="agent_task",
-                content="Propose flight windows and booking heuristics",
-                payload={"deliverable": "flight windows + tips"},
-            )
-            if pacing:
-                time.sleep(0.8)
-            self.emit(
-                run_id=run_id,
-                agent_name="Flight Negotiator",
-                event_type="agent_report",
-                content="Prepared flight-window assumptions and booking tips (no live provider calls in MVP)",
-                payload={
-                    "tips": [
-                        "Prefer morning arrivals to maximize Day 1",
-                        "Leave a 2–3h buffer for airport transfers",
-                        "If budget is tight: be flexible by ±1 day",
-                    ]
-                },
-            )
-            if pacing:
-                time.sleep(0.5)
 
-        self.emit(
-            run_id=run_id,
-            agent_name="Local Itinerary Expert",
-            event_type="agent_task",
-            content="Draft a day-by-day plan aligned to interests + budget",
-            payload={"deliverable": "itinerary"},
-        )
-        if pacing:
-            time.sleep(1.0)
-        self.emit(
-            run_id=run_id,
-            agent_name="Local Itinerary Expert",
-            event_type="agent_report",
-            content="Built a draft itinerary outline (rule-based MVP)",
-            payload={"note": "Replace with real tools/providers + LLM later"},
-        )
-        if pacing:
-            time.sleep(0.4)
+            self.emit(
+                run_id=run_id,
+                agent_name="Local Itinerary Expert",
+                event_type="agent_task",
+                content="Draft a day-by-day plan aligned to interests + budget",
+                payload={"deliverable": "itinerary"},
+            )
+            if pacing:
+                time.sleep(1.0)
+            self.emit(
+                run_id=run_id,
+                agent_name="Local Itinerary Expert",
+                event_type="agent_report",
+                content="Built a draft itinerary outline (rule-based MVP)",
+                payload={"note": "Replace with real tools/providers + LLM later"},
+            )
+            if pacing:
+                time.sleep(0.4)
 
         self.emit(
             run_id=run_id,
@@ -308,11 +328,17 @@ class MemoryStore(MemoryModule):
         if pacing:
             time.sleep(0.4)
 
+        budget_label = {
+            "flights": "Allocated budget to flights",
+            "stays": "Allocated budget to hotels",
+            "full": "Allocated budget across flights and hotels",
+        }[mode]
+
         self.emit(
             run_id=run_id,
             agent_name="Budget Analyst",
             event_type="agent_report",
-            content="Allocated budget across flights and hotels",
+            content=budget_label,
             payload={
                 "budget": constraints.budget_usd,
                 "budget_usd": constraints.budget_usd,
@@ -332,29 +358,32 @@ class MemoryStore(MemoryModule):
         hotel_budget: int | None,
         flight_options: list[dict[str, Any]],
         hotel_options: list[dict[str, Any]],
+        mode: str = "full",
         pacing: bool = True,
     ) -> None:
         """Emit scripted MVP narration events after action outputs exist."""
 
-        self.emit(
-            run_id=run_id,
-            agent_name="Flight Negotiator",
-            event_type="agent_report",
-            content="Generated flight options within budget split",
-            payload={"budget_flight": flight_budget, "flight_options": flight_options},
-        )
-        if pacing:
-            time.sleep(0.3)
+        if mode != "stays":
+            self.emit(
+                run_id=run_id,
+                agent_name="Flight Negotiator",
+                event_type="agent_report",
+                content="Generated flight options within budget split",
+                payload={"budget_flight": flight_budget, "flight_options": flight_options},
+            )
+            if pacing:
+                time.sleep(0.3)
 
-        self.emit(
-            run_id=run_id,
-            agent_name="Accommodation Scout",
-            event_type="agent_report",
-            content="Generated hotel options within budget split",
-            payload={"budget_hotel": hotel_budget, "hotel_options": hotel_options},
-        )
-        if pacing:
-            time.sleep(0.3)
+        if mode != "flights":
+            self.emit(
+                run_id=run_id,
+                agent_name="Accommodation Scout",
+                event_type="agent_report",
+                content="Generated hotel options within budget split",
+                payload={"budget_hotel": hotel_budget, "hotel_options": hotel_options},
+            )
+            if pacing:
+                time.sleep(0.3)
 
     def append_event(self, event: AgentEvent) -> int | None:
         """Persist an event to public.agent_events using legacy-compatible columns."""

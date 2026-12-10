@@ -10,7 +10,21 @@ async function getAuthToken() {
   return data.session?.access_token ?? null
 }
 
-export async function createRun(prompt: string, budget?: number | string | null, orchestratorPersona?: string | null): Promise<{ run_id: string }> {
+export type BookingMode = 'flights' | 'stays' | 'full'
+
+export function normalizeBookingMode(value: unknown): BookingMode {
+  if (value === 'flights' || value === 'stays' || value === 'full') {
+    return value
+  }
+  return 'full'
+}
+
+export async function createRun(
+  prompt: string,
+  budget?: number | string | null,
+  orchestratorPersona?: string | null,
+  mode: BookingMode = 'full',
+): Promise<{ run_id: string }> {
   let finalPrompt = prompt.trim()
   if (budget) {
     const b = String(budget).trim()
@@ -34,6 +48,7 @@ export async function createRun(prompt: string, budget?: number | string | null,
     body: JSON.stringify({
       prompt: finalPrompt,
       orchestrator_persona: orchestratorPersona ?? null,
+      mode,
     }),
   })
 
@@ -67,6 +82,7 @@ export async function getRun(runId: string): Promise<{
   created_at: string
   prompt: string
   status: string
+  metadata?: Record<string, unknown> | null
   booked?: boolean
   booked_at?: string | null
   selected_flight_offer_id?: string | null
@@ -93,6 +109,7 @@ export async function getRun(runId: string): Promise<{
     created_at: string
     prompt: string
     status: string
+    metadata?: Record<string, unknown> | null
     booked?: boolean
     booked_at?: string | null
     selected_flight_offer_id?: string | null
@@ -202,12 +219,16 @@ export async function getRunOffers(runId: string): Promise<{
   }
 }
 
-export async function bookRun(runId: string, flightOfferId: string, hotelOfferId: string): Promise<{
+export async function bookRun(
+  runId: string,
+  flightOfferId?: string | null,
+  hotelOfferId?: string | null,
+): Promise<{
   run_id: string
   booked: boolean
   booked_at?: string | null
-  flight_offer_id: string
-  hotel_offer_id: string
+  flight_offer_id: string | null
+  hotel_offer_id: string | null
 }> {
   const token = await getAuthToken()
   if (!token) {
@@ -221,8 +242,8 @@ export async function bookRun(runId: string, flightOfferId: string, hotelOfferId
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
-      flight_offer_id: flightOfferId,
-      hotel_offer_id: hotelOfferId,
+      flight_offer_id: flightOfferId ?? null,
+      hotel_offer_id: hotelOfferId ?? null,
     }),
   })
 
@@ -235,7 +256,7 @@ export async function bookRun(runId: string, flightOfferId: string, hotelOfferId
     run_id: string
     booked: boolean
     booked_at?: string | null
-    flight_offer_id: string
-    hotel_offer_id: string
+    flight_offer_id: string | null
+    hotel_offer_id: string | null
   }
 }

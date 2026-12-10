@@ -5,7 +5,7 @@ from typing import Any
 
 from app.agents.memory.store import MemoryStore
 from app.agents.profiling.base import ProfilingModule
-from app.agents.shared.contracts import RunContext, TripConstraints
+from app.agents.shared.contracts import RunContext, RunMode, TripConstraints, normalize_run_mode
 from app.agents.shared.llm_client import async_call_claude
 from app.agents.shared.prompt_templates import PROMPT_PROFILER_SYSTEM
 from app.settings import settings
@@ -63,8 +63,8 @@ class PromptProfiler(ProfilingModule):
         past_preferences: dict[str, str] | None = None,
         relevant_memories: list[dict] | None = None,
     ) -> TripConstraints:
-        normalized = run.prompt.strip().lower()
-        is_stays_request = normalized.startswith("find stays") or normalized.startswith("search stays")
+        run_mode = normalize_run_mode(run.mode)
+        is_stays_request = run_mode == RunMode.STAYS
 
         parsed_prompt = parse_prompt_fields(run.prompt)
         parsed_budget = parse_budget_from_prompt(
@@ -148,7 +148,9 @@ class PromptProfiler(ProfilingModule):
             budget_amount, budget_currency, budget_usd = _resolve_budget_from_llm(parsed_json, run.prompt)
 
         intent_flags: dict[str, Any] = {
+            "mode": run_mode.value,
             "stays_request": is_stays_request,
+            "flights_only": run_mode == RunMode.FLIGHTS,
             "has_budget": budget_usd is not None,
             "has_dates": len(dates) > 0,
         }
@@ -169,6 +171,7 @@ class PromptProfiler(ProfilingModule):
         )
 
         payload = {
+            "mode": run_mode.value,
             "origin": constraints.origin,
             "destination": constraints.destination,
             "days": constraints.days,
