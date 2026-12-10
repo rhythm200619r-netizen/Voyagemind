@@ -1,135 +1,111 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ChangeEvent } from 'react'
-import type { RealtimeChannel } from '@supabase/supabase-js'
-import { Link, useLocation } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import type { ChangeEvent, FormEvent } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 
+import { useAuth } from '../auth/AuthContext'
+import { createRun } from '../lib/api'
 import { supabase, supabaseConfigError } from '../supabase'
-import { badgeClassForEventType, getItinerary, type AgentEvent } from '../lib/agentEvents'
 
-type InsertPayload<T> = {
-  new: T
-}
-
-const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8000'
+const PENDING_PROMPT_KEY = 'voyagemind.pendingPlanPrompt'
+const PENDING_PERSONA_KEY = 'voyagemind.pendingPlanPersona'
+const DEFAULT_PLAN_PROMPT = 'Plan a 3-day trip to Tokyo for food and museums under $1200'
 
 export default function PlanPage() {
+  const { user } = useAuth()
   const location = useLocation()
+  const navigate = useNavigate()
+
   const initialPrompt = (location.state as { initialPrompt?: string } | null)?.initialPrompt
-  const [prompt, setPrompt] = useState(
-    () => initialPrompt?.trim() || 'Plan a 3-day trip to Tokyo for food and museums under $1200'
-  )
-  const [persona, setPersona] = useState('')
-  const [runId, setRunId] = useState<string | null>(null)
-  const [events, setEvents] = useState<AgentEvent[]>([])
+
+  const [prompt, setPrompt] = useState(() => {
+    const fromState = initialPrompt?.trim()
+    if (fromState) return fromState
+    try {
+      const stored = window.sessionStorage.getItem(PENDING_PROMPT_KEY)?.trim()
+      if (stored) return stored
+    } catch {
+      // Ignore storage access failures.
+    }
+    return DEFAULT_PLAN_PROMPT
+  })
+
+  const [persona, setPersona] = useState(() => {
+    try {
+      return window.sessionStorage.getItem(PENDING_PERSONA_KEY)?.trim() ?? ''
+    } catch {
+      return ''
+    }
+  })
+
   const [isStarting, setIsStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  const channelRef = useRef<RealtimeChannel | null>(null)
-  const bottomRef = useRef<HTMLDivElement | null>(null)
-
-  const canStream = supabaseConfigError === null && supabase !== null
-
-  const sortedEvents = useMemo(() => {
-    return [...events].sort((a, b) => a.created_at.localeCompare(b.created_at))
-  }, [events])
+  const startBtnRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     if (initialPrompt?.trim()) {
       setPrompt(initialPrompt.trim())
+      try {
+        window.sessionStorage.removeItem(PENDING_PROMPT_KEY)
+        window.sessionStorage.removeItem(PENDING_PERSONA_KEY)
+      } catch {
+        // Ignore storage access failures.
+      }
     }
   }, [initialPrompt])
 
   useEffect(() => {
-    return () => {
-      if (channelRef.current && supabase) {
-        supabase.removeChannel(channelRef.current)
-        channelRef.current = null
-      }
+    if (user && initialPrompt?.trim()) {
+      startBtnRef.current?.focus()
     }
-  }, [])
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
-  }, [sortedEvents.length])
+  }, [user, initialPrompt])
 
   async function startRun() {
-    if (!canStream) {
-      setError(supabaseConfigError ?? 'Supabase client is not configured')
+    const trimmedPrompt = prompt.trim()
+    if (!trimmedPrompt) return
+
+    if (!user) {
+      try {
+        window.sessionStorage.setItem(PENDING_PROMPT_KEY, trimmedPrompt)
+        const trimmedPersona = persona.trim()
+        if (trimmedPersona) {
+          window.sessionStorage.setItem(PENDING_PERSONA_KEY, trimmedPersona)
+        } else {
+          window.sessionStorage.removeItem(PENDING_PERSONA_KEY)
+        }
+      } catch {
+        // Ignore storage access failures.
+      }
+      navigate('/login', { state: { from: { pathname: '/plan' } } })
       return
     }
 
-    const sb = supabase
-    if (!sb) {
-      setError('Supabase client is not configured')
+    if (supabaseConfigError || !supabase) {
+      setError(supabaseConfigError ?? 'Supabase client is not configured')
       return
     }
 
     setIsStarting(true)
     setError(null)
-    setEvents([])
-    setRunId(null)
-
-    if (channelRef.current) {
-      await sb.removeChannel(channelRef.current)
-      channelRef.current = null
-    }
 
     try {
-      const resp = await fetch(`${API_URL}/runs`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt,
-          orchestrator_persona: persona || null,
-        }),
-      })
-
-      if (!resp.ok) {
-        const text = await resp.text()
-        throw new Error(`API error: ${resp.status} ${text}`)
+      const data = await createRun(trimmedPrompt, null, persona.trim() || null)
+      try {
+        window.sessionStorage.removeItem(PENDING_PROMPT_KEY)
+        window.sessionStorage.removeItem(PENDING_PERSONA_KEY)
+      } catch {
+        // Ignore storage access failures.
       }
-
-      const data = (await resp.json()) as { run_id: string }
-      setRunId(data.run_id)
-
-      const upsertEvent = (next: AgentEvent) => {
-        setEvents((prev: AgentEvent[]) => {
-          if (prev.some((e: AgentEvent) => e.id === next.id)) return prev
-          return [...prev, next]
-        })
-      }
-
-      const channel = sb
-        .channel(`agent-events-${data.run_id}`)
-        .on(
-          'postgres_changes',
-          {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'agent_events',
-            filter: `run_id=eq.${data.run_id}`,
-          },
-          (payload: InsertPayload<AgentEvent>) => {
-            upsertEvent(payload.new)
-          },
-        )
-        .subscribe()
-
-      channelRef.current = channel
-
-      const { data: existing, error: fetchErr } = await sb
-        .from('agent_events')
-        .select('*')
-        .eq('run_id', data.run_id)
-        .order('id', { ascending: true })
-
-      if (fetchErr) throw fetchErr
-      for (const ev of (existing as AgentEvent[]) ?? []) upsertEvent(ev)
+      navigate(`/trips/${data.run_id}`)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setIsStarting(false)
     }
+  }
+
+  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    void startRun()
   }
 
   return (
@@ -139,18 +115,24 @@ export default function PlanPage() {
           Mission Control
         </div>
         <h1 className="display text-3xl font-bold text-[color:var(--page-text)]">Plan a trip</h1>
-        <p className="text-sm text-[color:var(--body-muted)]">Start a run and watch agent events stream live.</p>
+        <p className="text-sm text-[color:var(--body-muted)]">
+          Describe your route, dates, and budget (INR, USD, EUR, or GBP), then launch your multi-agent run.
+        </p>
       </section>
 
-      <section className="theme-surface-strong grid gap-4 rounded-3xl border p-5 sm:p-6 shadow-[0_18px_45px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_45px_rgba(0,0,0,0.3)]">
+      <form
+        onSubmit={handleSubmit}
+        className="theme-surface-strong grid gap-4 rounded-3xl border p-5 sm:p-6 shadow-[0_18px_45px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_45px_rgba(0,0,0,0.3)]"
+      >
         <label className="grid gap-2">
           <span className="text-sm font-semibold text-[color:var(--page-text)]">Trip prompt</span>
           <textarea
             id="plan-trip-prompt"
             name="tripPrompt"
-            className="vm-field min-h-24 p-3.5 text-sm resize-y"
+            className="vm-field min-h-28 p-3.5 text-sm resize-y"
             value={prompt}
             onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setPrompt(e.target.value)}
+            placeholder="e.g. 5 days in Kyoto under ₹1.2L"
           />
         </label>
 
@@ -166,111 +148,38 @@ export default function PlanPage() {
           />
         </label>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            className="vm-primary-button rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
-            onClick={startRun}
-            disabled={!canStream || isStarting || prompt.trim().length === 0}
-          >
-            {isStarting ? 'Starting…' : 'Start run'}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              ref={startBtnRef}
+              type="submit"
+              className="vm-primary-button rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
+              disabled={isStarting || prompt.trim().length === 0}
+            >
+              {isStarting ? 'Starting…' : 'Start run'}
+            </button>
 
-          <div className="font-mono text-xs text-[color:var(--body-muted)]">
-            {runId ? (
-              <span>
-                Run ID: <span className="font-semibold text-[color:var(--page-text)]">{runId}</span>
+            {!user ? (
+              <span className="font-mono text-xs text-[color:var(--body-muted)]">
+                You will be asked to log in before launching your private run.
               </span>
             ) : (
-              <span>Not running</span>
+              <span className="font-mono text-xs text-[color:var(--body-muted)]">
+                Live agent events and bookings open in Trip Details.
+              </span>
             )}
           </div>
 
-          {runId ? (
-            <Link
-              to={`/runs/${runId}`}
-              className="text-sm font-semibold text-blue-600 underline decoration-blue-600/30 underline-offset-4 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
-            >
-              Open details
-            </Link>
-          ) : null}
+          <Link
+            to="/my-trips"
+            className="text-sm font-semibold text-blue-600 underline decoration-blue-600/30 underline-offset-4 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+          >
+            My Trips
+          </Link>
         </div>
 
         {error ? <div className="vm-alert-error p-3 text-sm">{error}</div> : null}
-      </section>
-
-      <section className="theme-surface-strong rounded-3xl border shadow-[0_18px_45px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_45px_rgba(0,0,0,0.3)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--surface-border)] px-5 py-4">
-          <h2 className="display text-sm font-bold text-[color:var(--page-text)]">Live agent events</h2>
-          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
-            Streaming via Supabase Realtime
-          </span>
-        </div>
-
-        <div className="max-h-[60vh] overflow-auto p-5">
-          {sortedEvents.length === 0 ? (
-            <div className="text-sm text-[color:var(--body-muted)]">No events yet.</div>
-          ) : (
-            <ul className="grid gap-3">
-              {sortedEvents.map((ev) => (
-                <li
-                  key={ev.id}
-                  className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-3.5"
-                >
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="text-xs font-semibold text-[color:var(--page-text)]">{ev.agent_name}</span>
-                    <span className="font-mono text-[11px] text-[color:var(--body-muted)]">
-                      {new Date(ev.created_at).toLocaleTimeString()}
-                    </span>
-                    <span className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ring-1 ${badgeClassForEventType(ev.event_type)}`}>
-                      {ev.event_type}
-                    </span>
-                  </div>
-                  {ev.content ? <div className="mt-2 whitespace-pre-wrap text-sm text-[color:var(--page-text)]">{ev.content}</div> : null}
-
-                  {ev.event_type === 'result' && ev.payload ? (() => {
-                    const itinerary = getItinerary(ev.payload)
-                    if (!itinerary) {
-                      return (
-                        <pre className="mt-2 overflow-auto rounded-xl border border-[var(--surface-border)] bg-[var(--surface-strong)] p-3 font-mono text-xs text-[color:var(--page-text)]">
-                          {JSON.stringify(ev.payload, null, 2)}
-                        </pre>
-                      )
-                    }
-
-                    const destination = typeof ev.payload.destination === 'string' ? ev.payload.destination : null
-                    const days = typeof ev.payload.days === 'number' ? ev.payload.days : null
-                    const budget = typeof ev.payload.budget_usd === 'number' ? ev.payload.budget_usd : null
-
-                    return (
-                      <div className="mt-3 grid gap-2">
-                        <div className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-strong)] p-3">
-                          <div className="font-mono text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
-                            Itinerary summary
-                          </div>
-                          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[color:var(--body-muted)]">
-                            {destination ? <span>Destination: {destination}</span> : null}
-                            {days ? <span>Days: {days}</span> : null}
-                            {budget ? <span>Budget: ${budget}</span> : null}
-                          </div>
-                        </div>
-                        {itinerary.map((item) => (
-                          <div key={item.day} className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-strong)] p-3">
-                            <div className="text-sm font-semibold text-[color:var(--page-text)]">
-                              Day {item.day}{item.title ? ` — ${item.title}` : ''}
-                            </div>
-                            {item.notes ? <div className="mt-1 text-sm text-[color:var(--body-muted)]">{item.notes}</div> : null}
-                          </div>
-                        ))}
-                      </div>
-                    )
-                  })() : null}
-                </li>
-              ))}
-            </ul>
-          )}
-          <div ref={bottomRef} />
-        </div>
-      </section>
+      </form>
     </div>
   )
 }

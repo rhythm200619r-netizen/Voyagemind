@@ -68,6 +68,8 @@ class TripConstraints:
     destination: str | None
     days: int
     budget_usd: int | None
+    budget_amount: int | None = None
+    budget_currency: str | None = None
     interests: list[str] = field(default_factory=list)
     dates: dict[str, str] = field(default_factory=dict)
     intent_flags: dict[str, bool] = field(default_factory=dict)

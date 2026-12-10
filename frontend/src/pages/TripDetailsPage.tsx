@@ -6,7 +6,7 @@ import { useAuth } from '../auth/AuthContext'
 import AgentEventFeed from '../components/AgentEventFeed'
 import { bookRun, getRun, getRunOffers } from '../lib/api'
 import { supabase, supabaseConfigError } from '../supabase'
-import type { AgentEvent } from '../lib/agentEvents'
+import { formatBudgetDisplay, type AgentEvent } from '../lib/agentEvents'
 
 type AgentRunRow = {
   id: string
@@ -284,6 +284,28 @@ export default function TripDetailsPage() {
   const selectedFlightOffer = offers?.flight_offers.find((offer) => offer.id === selectedFlightOfferId) ?? null
   const selectedHotelOffer = offers?.hotel_offers.find((offer) => offer.id === selectedHotelOfferId) ?? null
 
+  const budgetEvent = [...events]
+    .reverse()
+    .find(
+      (ev) =>
+        ev.payload &&
+        (typeof ev.payload.budget_amount === 'number' ||
+          typeof ev.payload.budget_usd === 'number' ||
+          typeof ev.payload.budget === 'number'),
+    )
+  const budgetDisplay = budgetEvent?.payload
+    ? formatBudgetDisplay({
+        budgetUsd:
+          typeof budgetEvent.payload.budget_usd === 'number'
+            ? budgetEvent.payload.budget_usd
+            : typeof budgetEvent.payload.budget === 'number'
+              ? budgetEvent.payload.budget
+              : null,
+        budgetAmount: typeof budgetEvent.payload.budget_amount === 'number' ? budgetEvent.payload.budget_amount : null,
+        budgetCurrency: typeof budgetEvent.payload.budget_currency === 'string' ? budgetEvent.payload.budget_currency : null,
+      })
+    : null
+
   async function handleBookTrip() {
     if (!run) return
     if (!selectedFlightOfferId || !selectedHotelOfferId) {
@@ -473,6 +495,7 @@ export default function TripDetailsPage() {
             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-[color:var(--body-muted)]">
               <span>{new Date(run.created_at).toLocaleString()}</span>
               <span>{run.status === 'completed' ? 'Plan ready' : run.status === 'failed' ? 'Needs attention' : 'Preparing plan'}</span>
+              {budgetDisplay ? <span>Budget: {budgetDisplay}</span> : null}
             </div>
           </>
         ) : (

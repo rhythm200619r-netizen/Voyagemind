@@ -5,8 +5,8 @@ Extract the following fields. If a field cannot be logically extracted or inferr
 - origin (string): The city or airport the user is departing from.
 - destination (string): The primary city or region the user wants to visit.
 - days (int): The duration of the trip in days (default to 3 if not specified but needed).
-- budget (int): The numerical budget allocated if provided.
-- currency (string): infer from symbols (₹=INR, $=USD, €=EUR, £=GBP). The currency of the budget.
+- budget (int): The numerical budget allocated if provided, expanded to full integer units (e.g., "₹1.2L" or "1.2 lakh" -> 120000; "₹55K" -> 55000; "₹1.2Cr" -> 12000000; "$2k" -> 2000). Multipliers: K = 1,000; L / lac / lakh = 100,000; Cr / crore = 10,000,000.
+- currency (string): infer from symbols or shorthand (₹/Rs/INR or L/lakh/Cr = INR, $=USD, €=EUR, £=GBP). The currency of the budget.
 - interests (list[string]): Explicit or inferred interests (e.g. "food", "history", "nightlife", "shopping", "nature").
 - travel_style (string): How the user wants to travel (e.g., "fast-paced", "relaxed", "luxury", "budget").
 - dates (dict): Any mentioned dates, using exactly {"depart": "YYYY-MM-DD", "return": "YYYY-MM-DD"}.

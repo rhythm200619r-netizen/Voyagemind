@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 
 import InfoPopover from './InfoPopover'
 import { AgentOrb } from './3d/AgentOrb'
-import { badgeClassForEventType, getItinerary, type AgentEvent } from '../lib/agentEvents'
+import { badgeClassForEventType, formatBudgetDisplay, getItinerary, type AgentEvent } from '../lib/agentEvents'
 
 // @copilot: AnimatePresence exit animation, blur out upward
 
@@ -207,20 +207,27 @@ export default function AgentEventFeed({ events, isStreaming, agentDescriptions 
             ) : null}
           </div>
 
-          {latestResultPayload ? (
-            <div className="grid gap-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-3 text-sm text-[color:var(--page-text)]">
-              <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-[color:var(--body-muted)]">
-                {getString(latestResultPayload.destination) ? <span>Destination: {getString(latestResultPayload.destination)}</span> : null}
-                {getNumber(latestResultPayload.days) ? <span>{getNumber(latestResultPayload.days)} days</span> : null}
-                {getNumber(latestResultPayload.budget_usd) ? <span>Budget: {formatCurrency(getNumber(latestResultPayload.budget_usd))}</span> : null}
-              </div>
-              {getStringArray(latestResultPayload.interests).length ? (
-                <div className="text-xs text-[color:var(--body-muted)]">
-                  Interests: {getStringArray(latestResultPayload.interests).join(', ')}
+          {latestResultPayload ? (() => {
+            const formattedBudget = formatBudgetDisplay({
+              budgetUsd: getNumber(latestResultPayload.budget_usd) ?? getNumber(latestResultPayload.budget),
+              budgetAmount: getNumber(latestResultPayload.budget_amount),
+              budgetCurrency: getString(latestResultPayload.budget_currency),
+            })
+            return (
+              <div className="grid gap-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-3 text-sm text-[color:var(--page-text)]">
+                <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-[color:var(--body-muted)]">
+                  {getString(latestResultPayload.destination) ? <span>Destination: {getString(latestResultPayload.destination)}</span> : null}
+                  {getNumber(latestResultPayload.days) ? <span>{getNumber(latestResultPayload.days)} days</span> : null}
+                  {formattedBudget ? <span>Budget: {formattedBudget}</span> : null}
                 </div>
-              ) : null}
-            </div>
-          ) : null}
+                {getStringArray(latestResultPayload.interests).length ? (
+                  <div className="text-xs text-[color:var(--body-muted)]">
+                    Interests: {getStringArray(latestResultPayload.interests).join(', ')}
+                  </div>
+                ) : null}
+              </div>
+            )
+          })() : null}
 
           {itinerary ? (
             <div className="grid gap-2">
@@ -294,6 +301,22 @@ export default function AgentEventFeed({ events, isStreaming, agentDescriptions 
                   {content}
                 </div>
               ) : null}
+
+              {(() => {
+                const evPayload = asRecord(event.payload)
+                if (!evPayload) return null
+                const eventBudget = formatBudgetDisplay({
+                  budgetUsd: getNumber(evPayload.budget_usd) ?? getNumber(evPayload.budget),
+                  budgetAmount: getNumber(evPayload.budget_amount),
+                  budgetCurrency: getString(evPayload.budget_currency),
+                })
+                if (!eventBudget) return null
+                return (
+                  <div className="font-mono text-xs text-[color:var(--body-muted)]">
+                    Budget: <span className="font-semibold text-[color:var(--page-text)]">{eventBudget}</span>
+                  </div>
+                )
+              })()}
             </motion.div>
           )
         })}

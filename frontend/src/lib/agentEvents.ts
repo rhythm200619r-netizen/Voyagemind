@@ -14,6 +14,57 @@ export type ItineraryItem = {
   notes?: string
 }
 
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  INR: '₹',
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+}
+
+export function formatBudgetDisplay(params: {
+  budgetUsd?: number | null
+  budgetAmount?: number | null
+  budgetCurrency?: string | null
+}): string | null {
+  const { budgetUsd, budgetAmount, budgetCurrency } = params
+  const normalizedCur =
+    typeof budgetCurrency === 'string' && budgetCurrency.trim()
+      ? budgetCurrency.trim().toUpperCase()
+      : null
+
+  if (
+    normalizedCur &&
+    normalizedCur !== 'USD' &&
+    typeof budgetAmount === 'number' &&
+    Number.isFinite(budgetAmount) &&
+    budgetAmount > 0
+  ) {
+    const locale = normalizedCur === 'INR' ? 'en-IN' : 'en-US'
+    const formattedNative = new Intl.NumberFormat(locale).format(Math.round(budgetAmount))
+    const symbol = CURRENCY_SYMBOLS[normalizedCur]
+    const nativeStr = symbol ? `${symbol}${formattedNative}` : `${normalizedCur} ${formattedNative}`
+
+    if (typeof budgetUsd === 'number' && Number.isFinite(budgetUsd) && budgetUsd > 0) {
+      const formattedUsd = new Intl.NumberFormat('en-US').format(Math.round(budgetUsd))
+      return `${nativeStr} (~$${formattedUsd})`
+    }
+    return nativeStr
+  }
+
+  const usdValue =
+    typeof budgetUsd === 'number' && Number.isFinite(budgetUsd) && budgetUsd > 0
+      ? budgetUsd
+      : typeof budgetAmount === 'number' && Number.isFinite(budgetAmount) && budgetAmount > 0
+        ? budgetAmount
+        : null
+
+  if (usdValue !== null) {
+    return `$${new Intl.NumberFormat('en-US').format(Math.round(usdValue))}`
+  }
+
+  return null
+}
+
 export function getItinerary(payload: Record<string, unknown> | null | undefined): ItineraryItem[] | null {
   if (!payload) return null
   const raw = payload['itinerary']

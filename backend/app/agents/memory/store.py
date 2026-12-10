@@ -313,7 +313,13 @@ class MemoryStore(MemoryModule):
             agent_name="Budget Analyst",
             event_type="agent_report",
             content="Allocated budget across flights and hotels",
-            payload={"budget": constraints.budget_usd, "split": plan.budget_split},
+            payload={
+                "budget": constraints.budget_usd,
+                "budget_usd": constraints.budget_usd,
+                "budget_amount": constraints.budget_amount,
+                "budget_currency": constraints.budget_currency,
+                "split": plan.budget_split,
+            },
         )
         if pacing:
             time.sleep(0.3)
