@@ -4,9 +4,13 @@ __pycache__/
 .venv/
 venv/
 
-# Node
+# Node / Build
 node_modules/
 dist/
+tsconfig.tsbuildinfo
+
+# Logs
+*.log
 
 # Env
 .env
