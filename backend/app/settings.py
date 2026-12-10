@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     rapidapi_key: str = ""
 
+    # FX rates expressed as currency units per 1 USD (used for non-USD budget normalization).
+    fx_inr_per_usd: float = 85.0
+    fx_eur_per_usd: float = 0.92
+    fx_gbp_per_usd: float = 0.79
+
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 

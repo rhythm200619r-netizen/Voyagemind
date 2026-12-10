@@ -56,16 +56,21 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-md rounded-[24px] border border-[var(--fog-border)] bg-[var(--fog)] p-6 shadow-[0_16px_50px_rgba(0,0,0,0.16)]">
-      <div className="mb-5 grid gap-2">
-        <h1 className="display text-2xl font-semibold text-[color:var(--page-text)]">Forgot password</h1>
+    <div className="theme-surface-strong mx-auto w-full max-w-md rounded-3xl border p-6 sm:p-7 shadow-[0_20px_50px_rgba(15,23,42,0.08)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.38)]">
+      <div className="mb-6 grid gap-2">
+        <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+          Account Recovery
+        </div>
+        <h1 className="display text-2xl font-bold text-[color:var(--page-text)]">Forgot password</h1>
         <p className="text-sm text-[color:var(--body-muted)]">Enter your account email and we will send a reset link.</p>
       </div>
 
       <form className="grid gap-4" onSubmit={handleSubmit}>
-        <label className="grid gap-1 text-sm">
-          <span className="text-[color:var(--body-muted)]">Email</span>
+        <label className="grid gap-1.5 text-sm">
+          <span className="font-medium text-[color:var(--body-muted)]">Email</span>
           <input
+            id="forgot-email"
+            name="email"
             className="vm-field px-4 py-3"
             type="email"
             autoComplete="email"
@@ -75,17 +80,20 @@ export default function ForgotPasswordPage() {
           />
         </label>
 
-        {error ? <div className="rounded-[14px] border border-red-400/20 bg-red-500/10 p-3 text-sm text-red-100">{error}</div> : null}
-        {notice ? <div className="rounded-[14px] border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm text-emerald-100">{notice}</div> : null}
+        {error ? <div className="vm-alert-error p-3 text-sm">{error}</div> : null}
+        {notice ? <div className="vm-alert-success p-3 text-sm">{notice}</div> : null}
 
         <button type="submit" className="vm-primary-button py-3 text-sm font-semibold" disabled={isSubmitting || isCooldownActive}>
           {isSubmitting ? 'Sending reset link...' : isCooldownActive ? `Try again in ${cooldownSeconds}s` : 'Send reset link'}
         </button>
       </form>
 
-      <div className="mt-4 text-sm text-[color:var(--body-muted)]">
+      <div className="mt-5 text-sm text-[color:var(--body-muted)]">
         Remembered it?{' '}
-        <Link className="text-[color:var(--amber)] underline decoration-[rgba(212,136,58,0.3)] underline-offset-4" to="/login">
+        <Link
+          className="font-medium text-blue-600 underline decoration-blue-600/30 underline-offset-4 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+          to="/login"
+        >
           Back to login
         </Link>
       </div>

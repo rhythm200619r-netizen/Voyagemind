@@ -22,11 +22,11 @@ interface TooltipProps {
   delay?: number
 }
 
-export default function Tooltip({ 
-  children, 
-  label, 
-  placement = 'top', 
-  delay = 200 
+export default function Tooltip({
+  children,
+  label,
+  placement = 'top',
+  delay = 200
 }: TooltipProps) {
   const [isOpen, setIsOpen] = useState(false)
   const arrowRef = useRef<HTMLDivElement>(null)
@@ -54,7 +54,6 @@ export default function Tooltip({
     role,
   ])
 
-  // Get arrow position
   const { x: arrowX, y: arrowY } = context.middlewareData.arrow || {}
   const staticSide = useMemo(() => {
     return {
@@ -81,13 +80,13 @@ export default function Tooltip({
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
               transition={{ duration: 0.12, ease: 'easeOut' }}
-              className="z-[100] pointer-events-none rounded-[18px] border border-[rgba(212,136,58,0.22)] bg-[rgba(10,10,15,0.96)] px-2.5 py-1.5 text-xs font-medium text-[#f3ede4] shadow-[0_16px_40px_rgba(0,0,0,0.28)] backdrop-blur-md"
+              className="z-[100] pointer-events-none rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-50 shadow-lg backdrop-blur-md dark:border-slate-400/25 dark:bg-[#111B33]"
               {...getFloatingProps()}
             >
               {label}
               <div
                 ref={arrowRef}
-                className="absolute h-2 w-2 rotate-45 border-b border-r border-[rgba(212,136,58,0.22)] bg-[rgba(10,10,15,0.96)]"
+                className="absolute h-2 w-2 rotate-45 border-b border-r border-slate-800 bg-slate-900 dark:border-slate-400/25 dark:bg-[#111B33]"
                 style={{
                   left: arrowX != null ? `${arrowX}px` : '',
                   top: arrowY != null ? `${arrowY}px` : '',

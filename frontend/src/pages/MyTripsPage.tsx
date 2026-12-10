@@ -36,8 +36,8 @@ function StatusBadge({ status }: { status: string }) {
 
   if (normalized === 'running') {
     return (
-      <span className="inline-flex items-center gap-2 rounded-full border border-[rgba(212,136,58,0.2)] bg-[rgba(212,136,58,0.08)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-[color:var(--amber)]">
-        <span className="h-2 w-2 rounded-full bg-[color:var(--amber)] animate-[orbPulse_2s_ease-in-out_infinite]" />
+      <span className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-blue-700 dark:border-blue-400/25 dark:bg-blue-500/15 dark:text-blue-300">
+        <span className="h-2 w-2 rounded-full bg-blue-600 dark:bg-blue-400 animate-[orbPulse_2s_ease-in-out_infinite]" />
         Running
       </span>
     )
@@ -45,8 +45,8 @@ function StatusBadge({ status }: { status: string }) {
 
   if (normalized === 'completed' || normalized === 'complete') {
     return (
-      <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-500/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-emerald-200">
-        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 text-emerald-200" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+      <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-500/15 dark:text-emerald-300">
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
           <path d="M5 13l4 4L19 7" style={{ strokeDasharray: '24', strokeDashoffset: 24, animation: 'drawCheck 0.45s ease forwards' }} />
         </svg>
         Complete
@@ -56,14 +56,14 @@ function StatusBadge({ status }: { status: string }) {
 
   if (normalized === 'failed') {
     return (
-      <span className="inline-flex items-center gap-2 rounded-full border border-red-400/20 bg-[linear-gradient(120deg,rgba(192,57,43,0.16),rgba(212,136,58,0.12),rgba(192,57,43,0.16))] bg-[length:200%_100%] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-red-200 animate-[shimmer_1.4s_linear_infinite]">
+      <span className="inline-flex items-center gap-2 rounded-full border border-red-200 bg-red-50 px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-red-700 dark:border-red-400/25 dark:bg-red-500/15 dark:text-red-300">
         Failed
       </span>
     )
   }
 
   return (
-    <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-[#f3ede4]/70">
+    <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-600 dark:border-slate-500/25 dark:bg-slate-800/70 dark:text-slate-300">
       Pending
     </span>
   )
@@ -123,11 +123,14 @@ export default function MyTripsPage() {
   return (
     <div className="grid gap-6">
       <section className="grid gap-2">
-        <h1 className="display text-3xl font-semibold text-[color:var(--page-text)]">My Trips</h1>
+        <div className="font-mono text-xs font-semibold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-400">
+          Flight Logbook
+        </div>
+        <h1 className="display text-3xl font-bold text-[color:var(--page-text)]">My Trips</h1>
         <p className="max-w-2xl text-sm text-[color:var(--body-muted)]">Confirmed bookings only. Generated runs stay in Trip details until you lock a flight and hotel.</p>
       </section>
 
-      {error ? <div className="rounded-[18px] border border-red-400/20 bg-red-500/10 p-3 text-sm text-red-100">{error}</div> : null}
+      {error ? <div className="vm-alert-error p-3 text-sm">{error}</div> : null}
 
       <TravelDNACard />
 
@@ -135,23 +138,25 @@ export default function MyTripsPage() {
         {isLoading ? (
           <div className="text-sm text-[color:var(--body-muted)]">Loading…</div>
         ) : sorted.length === 0 ? (
-          <div className="text-sm text-[color:var(--body-muted)]">No booked trips yet.</div>
+          <div className="theme-surface-strong rounded-3xl border p-6 text-sm text-[color:var(--body-muted)]">
+            No booked trips yet.
+          </div>
         ) : (
           sorted.map((run) => (
             <motion.div key={run.id} variants={itemVariants}>
               <TripCard3D className="h-full">
-                <div className="theme-surface rounded-[22px] border p-4 shadow-[0_16px_50px_rgba(0,0,0,0.14)]">
+                <div className="theme-surface-strong rounded-3xl border p-5 shadow-[0_14px_40px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.3)]">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="min-w-0 space-y-3">
                       <Tooltip label={run.prompt} placement="top">
-                        <div className="display truncate text-base font-medium text-[color:var(--page-text)]">{run.prompt}</div>
+                        <div className="display truncate text-base font-semibold text-[color:var(--page-text)]">{run.prompt}</div>
                       </Tooltip>
 
                       <div className="flex flex-wrap items-center gap-3 text-xs text-[color:var(--body-muted)]">
-                        <span>{new Date(run.created_at).toLocaleString()}</span>
+                        <span className="font-mono">{new Date(run.created_at).toLocaleString()}</span>
                         <StatusBadge status={run.status} />
                         <Tooltip label={run.id} placement="top">
-                          <span className="cursor-help font-mono text-[color:var(--page-text)] underline decoration-dotted decoration-[rgba(212,136,58,0.2)] underline-offset-4">
+                          <span className="cursor-help font-mono text-[color:var(--page-text)] underline decoration-dotted decoration-blue-500/40 underline-offset-4">
                             {run.id.slice(0, 8)}...
                           </span>
                         </Tooltip>
@@ -160,7 +165,7 @@ export default function MyTripsPage() {
 
                     <Link
                       to={`/trips/${run.id}`}
-                      className="vm-primary-button shrink-0 px-4 py-2.5 text-xs font-semibold"
+                      className="vm-primary-button shrink-0 px-4 py-2 text-xs font-semibold"
                     >
                       Open
                     </Link>

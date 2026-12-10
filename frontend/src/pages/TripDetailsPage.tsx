@@ -6,7 +6,7 @@ import { useAuth } from '../auth/AuthContext'
 import AgentEventFeed from '../components/AgentEventFeed'
 import { bookRun, getRun, getRunOffers } from '../lib/api'
 import { supabase, supabaseConfigError } from '../supabase'
-import type { AgentEvent } from '../lib/agentEvents'
+import { formatBudgetDisplay, type AgentEvent } from '../lib/agentEvents'
 
 type AgentRunRow = {
   id: string
@@ -284,6 +284,28 @@ export default function TripDetailsPage() {
   const selectedFlightOffer = offers?.flight_offers.find((offer) => offer.id === selectedFlightOfferId) ?? null
   const selectedHotelOffer = offers?.hotel_offers.find((offer) => offer.id === selectedHotelOfferId) ?? null
 
+  const budgetEvent = [...events]
+    .reverse()
+    .find(
+      (ev) =>
+        ev.payload &&
+        (typeof ev.payload.budget_amount === 'number' ||
+          typeof ev.payload.budget_usd === 'number' ||
+          typeof ev.payload.budget === 'number'),
+    )
+  const budgetDisplay = budgetEvent?.payload
+    ? formatBudgetDisplay({
+        budgetUsd:
+          typeof budgetEvent.payload.budget_usd === 'number'
+            ? budgetEvent.payload.budget_usd
+            : typeof budgetEvent.payload.budget === 'number'
+              ? budgetEvent.payload.budget
+              : null,
+        budgetAmount: typeof budgetEvent.payload.budget_amount === 'number' ? budgetEvent.payload.budget_amount : null,
+        budgetCurrency: typeof budgetEvent.payload.budget_currency === 'string' ? budgetEvent.payload.budget_currency : null,
+      })
+    : null
+
   async function handleBookTrip() {
     if (!run) return
     if (!selectedFlightOfferId || !selectedHotelOfferId) {
@@ -351,28 +373,32 @@ export default function TripDetailsPage() {
           setBookingError(null)
           setBookingMessage(null)
         }}
-        className={`rounded-lg border p-3 text-left transition ${
+        className={`rounded-2xl border p-4 text-left transition ${
           selected
-            ? 'border-[rgba(212,136,58,0.45)] bg-[rgba(212,136,58,0.08)]'
-            : 'border-[var(--fog-border)] hover:border-[rgba(212,136,58,0.22)]'
+            ? 'border-blue-600 bg-blue-50/75 shadow-sm dark:border-blue-400 dark:bg-blue-500/15'
+            : 'border-[var(--surface-border)] bg-[var(--surface-soft)] hover:border-blue-400/50'
         } ${disabled ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'}`}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-sm font-semibold text-[color:var(--page-text)]">{carrier}</div>
-            <div className="mt-1 text-xs text-[color:var(--body-muted)]">{route}</div>
+            <div className="mt-1 font-mono text-xs text-[color:var(--body-muted)]">{route}</div>
           </div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[color:var(--amber)]">
-            <span className={`h-2.5 w-2.5 rounded-full border ${selected ? 'border-[color:var(--amber)] bg-[color:var(--amber)]' : 'border-white/35 bg-transparent'}`} />
+          <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-blue-600 dark:text-blue-400">
+            <span
+              className={`h-2.5 w-2.5 rounded-full border ${
+                selected ? 'border-blue-600 bg-blue-600 dark:border-blue-400 dark:bg-blue-400' : 'border-slate-400 bg-transparent dark:border-slate-500'
+              }`}
+            />
             {selected ? 'Selected' : 'Select'}
           </div>
         </div>
-        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[color:var(--body-muted)]">
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-[color:var(--body-muted)]">
           {timeText ? <span>{timeText}</span> : null}
           {offer.depart_date ? <span>{offer.depart_date}</span> : null}
           {stopsText ? <span>{stopsText}</span> : null}
         </div>
-        <div className="mt-2 text-sm text-[color:var(--page-text)]">
+        <div className="mt-2 font-mono text-sm font-semibold text-[color:var(--page-text)]">
           {Number.isFinite(price) ? `$${price} ${currency}` : 'Price unavailable'}
         </div>
       </button>
@@ -402,10 +428,10 @@ export default function TripDetailsPage() {
           setBookingError(null)
           setBookingMessage(null)
         }}
-        className={`rounded-lg border p-3 text-left transition ${
+        className={`rounded-2xl border p-4 text-left transition ${
           selected
-            ? 'border-[rgba(212,136,58,0.45)] bg-[rgba(212,136,58,0.08)]'
-            : 'border-[var(--fog-border)] hover:border-[rgba(212,136,58,0.22)]'
+            ? 'border-blue-600 bg-blue-50/75 shadow-sm dark:border-blue-400 dark:bg-blue-500/15'
+            : 'border-[var(--surface-border)] bg-[var(--surface-soft)] hover:border-blue-400/50'
         } ${disabled ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'}`}
       >
         <div className="flex items-start justify-between gap-3">
@@ -413,17 +439,21 @@ export default function TripDetailsPage() {
             <div className="text-sm font-semibold text-[color:var(--page-text)]">{name}</div>
             <div className="mt-1 text-xs text-[color:var(--body-muted)]">{area}</div>
           </div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[color:var(--amber)]">
-            <span className={`h-2.5 w-2.5 rounded-full border ${selected ? 'border-[color:var(--amber)] bg-[color:var(--amber)]' : 'border-white/35 bg-transparent'}`} />
+          <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-blue-600 dark:text-blue-400">
+            <span
+              className={`h-2.5 w-2.5 rounded-full border ${
+                selected ? 'border-blue-600 bg-blue-600 dark:border-blue-400 dark:bg-blue-400' : 'border-slate-400 bg-transparent dark:border-slate-500'
+              }`}
+            />
             {selected ? 'Selected' : 'Select'}
           </div>
         </div>
-        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[color:var(--body-muted)]">
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-[color:var(--body-muted)]">
           {nightsText ? <span>{nightsText}</span> : null}
           {ratingText ? <span>{ratingText}</span> : null}
           {offer.check_in && offer.check_out ? <span>{offer.check_in} - {offer.check_out}</span> : null}
         </div>
-        <div className="mt-2 text-sm text-[color:var(--page-text)]">
+        <div className="mt-2 font-mono text-sm font-semibold text-[color:var(--page-text)]">
           {Number.isFinite(total) ? `$${total} ${currency} total` : 'Total unavailable'}
           {Number.isFinite(nightly) ? ` · $${nightly}/night` : ''}
         </div>
@@ -435,45 +465,53 @@ export default function TripDetailsPage() {
     <div className="grid gap-6">
       <section className="grid gap-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="display text-3xl font-semibold text-[color:var(--page-text)]">Your trip plan</h1>
+          <div>
+            <div className="font-mono text-xs font-semibold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-400">
+              Trip Manifest
+            </div>
+            <h1 className="display mt-1 text-3xl font-bold text-[color:var(--page-text)]">Your trip plan</h1>
+          </div>
           <Link
             to="/my-trips"
-            className="text-sm font-medium text-[color:var(--amber)] underline decoration-[rgba(212,136,58,0.32)] underline-offset-4 transition hover:text-[#f7c57f]"
+            className="text-sm font-semibold text-blue-600 underline decoration-blue-600/30 underline-offset-4 transition hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
           >
             My Trips
           </Link>
         </div>
-        <div className="text-sm text-[color:var(--muted)]">Review the itinerary, compare options, and lock your booking.</div>
+        <div className="text-sm text-[color:var(--body-muted)]">Review the itinerary, compare options, and lock your booking.</div>
       </section>
 
-      {error ? <div className="rounded-lg border border-red-400/20 bg-red-500/10 p-3 text-sm text-red-100">{error}</div> : null}
+      {error ? <div className="vm-alert-error p-3 text-sm">{error}</div> : null}
 
-      <section className="grid gap-3 rounded-lg border border-[var(--fog-border)] bg-[var(--fog)] p-4 shadow-[0_10px_28px_rgba(0,0,0,0.1)] transition hover:border-[rgba(212,136,58,0.22)]">
+      <section className="theme-surface-strong grid gap-3 rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)] transition hover:border-blue-400/40 dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
         {isLoading ? (
-          <div className="text-sm text-[color:var(--muted)]">Loading...</div>
+          <div className="text-sm text-[color:var(--body-muted)]">Loading...</div>
         ) : run ? (
           <>
-            <div className="display text-sm uppercase tracking-[0.22em] text-[color:var(--amber)]">Trip request</div>
+            <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+              Trip request
+            </div>
             <div className="whitespace-pre-wrap text-sm text-[color:var(--page-text)]">{formatPrompt(run.prompt)}</div>
-            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[color:var(--muted)]">
+            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-[color:var(--body-muted)]">
               <span>{new Date(run.created_at).toLocaleString()}</span>
               <span>{run.status === 'completed' ? 'Plan ready' : run.status === 'failed' ? 'Needs attention' : 'Preparing plan'}</span>
+              {budgetDisplay ? <span>Budget: {budgetDisplay}</span> : null}
             </div>
           </>
         ) : (
-          <div className="text-sm text-[color:var(--muted)]">Trip not found (or not readable).</div>
+          <div className="text-sm text-[color:var(--body-muted)]">Trip not found (or not readable).</div>
         )}
       </section>
 
-      <details className="rounded-lg border border-[var(--fog-border)] bg-[var(--fog)] shadow-[0_8px_22px_rgba(0,0,0,0.08)]">
-        <summary className="cursor-pointer list-none p-4 text-sm font-semibold text-[color:var(--page-text)]">
+      <details className="theme-surface-strong rounded-3xl border shadow-[0_10px_28px_rgba(15,23,42,0.05)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.25)]">
+        <summary className="cursor-pointer list-none p-5 text-sm font-semibold text-[color:var(--page-text)]">
           Planning progress
-          <span className="ml-3 text-xs font-normal text-[color:var(--muted)]">
+          <span className="ml-3 font-mono text-xs font-normal text-[color:var(--body-muted)]">
             {run && (run.status === 'running' || run.status === 'queued') ? 'Preparing now' : 'View preparation steps'}
           </span>
         </summary>
 
-        <div className="border-t border-[var(--fog-border)] p-4">
+        <div className="border-t border-[var(--surface-border)] p-5">
           <AgentEventFeed
             events={events}
             isStreaming={Boolean(run && (run.status === 'running' || run.status === 'queued'))}
@@ -483,48 +521,50 @@ export default function TripDetailsPage() {
         </div>
       </details>
 
-      <section className="grid gap-3 rounded-lg border border-[var(--fog-border)] bg-[var(--fog)] p-4 shadow-[0_10px_28px_rgba(0,0,0,0.1)]">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="display text-base font-semibold text-[color:var(--page-text)]">Choose flights and stay</h2>
-          <span className="text-xs text-[color:var(--muted)]">Select one of each to continue</span>
+      <section className="theme-surface-strong grid gap-4 rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="display text-lg font-bold text-[color:var(--page-text)]">Choose flights and stay</h2>
+          <span className="font-mono text-xs text-[color:var(--body-muted)]">Select one of each to continue</span>
         </div>
 
         {run?.booked ? (
-          <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm text-emerald-100">
+          <div className="vm-alert-success p-3.5 text-sm">
             This trip is booked and locked. The selections below are read-only.
-            {run.booked_at ? <div className="mt-1 text-xs text-emerald-100/75">Booked at {new Date(run.booked_at).toLocaleString()}</div> : null}
+            {run.booked_at ? <div className="mt-1 font-mono text-xs opacity-80">Booked at {new Date(run.booked_at).toLocaleString()}</div> : null}
           </div>
         ) : null}
 
         {offersError ? (
-          <div className="rounded-lg border border-red-400/20 bg-red-500/10 p-3 text-sm text-red-100">
+          <div className="vm-alert-error p-3.5 text-sm">
             Could not load options yet: {offersError}
           </div>
         ) : null}
 
         {bookingError ? (
-          <div className="rounded-lg border border-red-400/20 bg-red-500/10 p-3 text-sm text-red-100">
+          <div className="vm-alert-error p-3.5 text-sm">
             {bookingError}
           </div>
         ) : null}
 
         {bookingMessage ? (
-          <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm text-emerald-100">
+          <div className="vm-alert-success p-3.5 text-sm">
             {bookingMessage}
           </div>
         ) : null}
 
-        <div className="grid gap-3 rounded-lg border border-[var(--fog-border)] bg-[rgba(255,255,255,0.02)] p-4 shadow-[0_8px_20px_rgba(0,0,0,0.06)]">
-          <div className="flex items-center justify-between gap-3">
+        <div className="grid gap-3 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Selection</div>
+              <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                Selection
+              </div>
               <div className="mt-1 text-sm text-[color:var(--page-text)]">Pick one flight and one stay, then confirm.</div>
             </div>
             <button
               type="button"
               onClick={handleBookTrip}
               disabled={isBooked || isBooking || !selectedFlightOfferId || !selectedHotelOfferId}
-              className="vm-primary-button shrink-0 px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+              className="vm-primary-button shrink-0 px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isBooked ? 'Booked' : isBooking ? 'Booking...' : 'Confirm booking'}
             </button>
@@ -532,53 +572,67 @@ export default function TripDetailsPage() {
 
           <div className="grid gap-2 text-sm text-[color:var(--body-muted)] sm:grid-cols-2">
             <div>
-              Flight: {selectedFlightOffer ? selectedFlightOffer.carrier ?? selectedFlightOffer.provider_offer_id : 'Select a flight'}
+              Flight: <span className="font-medium text-[color:var(--page-text)]">{selectedFlightOffer ? selectedFlightOffer.carrier ?? selectedFlightOffer.provider_offer_id : 'Select a flight'}</span>
             </div>
             <div>
-              Hotel: {selectedHotelOffer ? selectedHotelOffer.hotel_name ?? selectedHotelOffer.provider_offer_id : 'Select a hotel'}
+              Hotel: <span className="font-medium text-[color:var(--page-text)]">{selectedHotelOffer ? selectedHotelOffer.hotel_name ?? selectedHotelOffer.provider_offer_id : 'Select a hotel'}</span>
             </div>
           </div>
 
           {!selectedFlightOfferId || !selectedHotelOfferId ? (
-            <div className="text-xs text-[color:var(--body-muted)]">Confirm booking turns on after both selections are made.</div>
+            <div className="font-mono text-xs text-[color:var(--body-muted)]">Confirm booking turns on after both selections are made.</div>
           ) : null}
 
-          {run?.booked_at ? <div className="text-xs text-emerald-100/85">Booked at {new Date(run.booked_at).toLocaleString()}</div> : null}
+          {run?.booked_at ? (
+            <div className="font-mono text-xs text-emerald-700 dark:text-emerald-300">
+              Booked at {new Date(run.booked_at).toLocaleString()}
+            </div>
+          ) : null}
         </div>
 
         {offers ? (
-          <div className="grid gap-4">
-            <div className="grid gap-2">
+          <div className="grid gap-5">
+            <div className="grid gap-2.5">
               <div className="flex items-center justify-between gap-3">
-                <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Flights</div>
+                <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                  Flights
+                </div>
                 <div className="text-xs text-[color:var(--body-muted)]">Pick one flight option</div>
               </div>
               {offers.flight_offers.length > 0 ? (
-                <div className="grid gap-2">
+                <div className="grid gap-2.5">
                   {offers.flight_offers.map((offer) => renderFlightCard(offer))}
                 </div>
               ) : (
-                <div className="rounded-lg border border-[var(--fog-border)] p-3 text-sm text-[color:var(--body-muted)]">Flight options are still being prepared for this trip.</div>
+                <div className="rounded-2xl border border-[var(--surface-border)] p-3.5 text-sm text-[color:var(--body-muted)]">
+                  Flight options are still being prepared for this trip.
+                </div>
               )}
             </div>
 
-            <div className="grid gap-2">
+            <div className="grid gap-2.5">
               <div className="flex items-center justify-between gap-3">
-                <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Hotels</div>
+                <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                  Hotels
+                </div>
                 <div className="text-xs text-[color:var(--body-muted)]">Pick one stay option</div>
               </div>
               {offers.hotel_offers.length > 0 ? (
-                <div className="grid gap-2">
+                <div className="grid gap-2.5">
                   {offers.hotel_offers.map((offer) => renderHotelCard(offer))}
                 </div>
               ) : (
-                <div className="rounded-lg border border-[var(--fog-border)] p-3 text-sm text-[color:var(--body-muted)]">Stay options are still being prepared for this trip.</div>
+                <div className="rounded-2xl border border-[var(--surface-border)] p-3.5 text-sm text-[color:var(--body-muted)]">
+                  Stay options are still being prepared for this trip.
+                </div>
               )}
             </div>
 
-            <div className="grid gap-3 rounded-lg border border-[var(--fog-border)] p-4">
+            <div className="grid gap-2 rounded-2xl border border-[var(--surface-border)] p-4">
               <div className="flex items-center justify-between gap-3">
-                <div className="text-xs uppercase tracking-[0.22em] text-[color:var(--amber)]">Selections</div>
+                <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                  Selections
+                </div>
                 <div className="text-xs text-[color:var(--body-muted)]">Your selected flight and stay appear above</div>
               </div>
             </div>

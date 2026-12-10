@@ -8,9 +8,9 @@ type AgentOrbProps = {
 
 export function AgentOrb({ status }: AgentOrbProps) {
   const baseClass =
-    'inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/10 shadow-[inset_0_1px_2px_rgba(255,255,255,0.3)]'
+    'inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/20 shadow-[inset_0_1px_2px_rgba(255,255,255,0.35)]'
 
-  let className = `${baseClass} bg-[radial-gradient(circle_at_35%_35%,#f0a855,#8a4a10_60%,#3a1a02)]`
+  let className = `${baseClass} bg-[radial-gradient(circle_at_35%_35%,#60a5fa,#2563eb_60%,#1e3a8a)]`
   let style: CSSProperties = {}
 
   if (status === 'running') {
@@ -18,17 +18,16 @@ export function AgentOrb({ status }: AgentOrbProps) {
   }
 
   if (status === 'done') {
-    className += ' opacity-50 grayscale-[30%]'
+    className += ' opacity-60 grayscale-[20%]'
   }
 
   if (status === 'failed') {
-    className += ' animate-[flicker_0.15s_steps(2,end)_infinite]'
-    className = `${baseClass} bg-[radial-gradient(circle_at_35%_35%,#ff7b6e,#c0392b_60%,#5e1010)]`
-    style = { boxShadow: '0 0 14px rgba(192,57,43,0.35), inset 0 1px 2px rgba(255,255,255,0.18)' }
+    className = `${baseClass} animate-[flicker_0.15s_steps(2,end)_infinite] bg-[radial-gradient(circle_at_35%_35%,#fb7185,#e11d48_60%,#881337)]`
+    style = { boxShadow: '0 0 14px rgba(225,29,72,0.35), inset 0 1px 2px rgba(255,255,255,0.2)' }
   }
 
   if (status === 'pending') {
-    className += ' opacity-30'
+    className += ' opacity-35'
   }
 
   return <span aria-hidden="true" className={className} style={style} />

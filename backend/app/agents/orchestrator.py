@@ -83,7 +83,11 @@ async def run_orchestration(*, supabase: Client, run_id: str, prompt: str, user_
 
         result_payload = {
             "destination": constraints.destination,
+            "days": constraints.days,
             "budget": constraints.budget_usd,
+            "budget_usd": constraints.budget_usd,
+            "budget_amount": constraints.budget_amount,
+            "budget_currency": constraints.budget_currency,
             "itinerary": itinerary,
             "flight_options": flight_options,
             "hotel_options": hotel_options,
