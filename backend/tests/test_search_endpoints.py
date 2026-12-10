@@ -686,8 +686,20 @@ def test_rate_limit_shared_across_search_endpoints_and_isolated_per_user(
 # ── 8. Existing App Routes Remain Registered ───────────────────────────────
 
 
+def _registered_route_paths() -> set[str]:
+    paths: set[str] = set()
+    for route in app.routes:
+        path = getattr(route, "path", None)
+        if isinstance(path, str):
+            paths.add(path)
+    openapi_paths = app.openapi().get("paths", {})
+    if isinstance(openapi_paths, dict):
+        paths.update(openapi_paths.keys())
+    return paths
+
+
 def test_existing_routes_remain_registered_and_health_ok() -> None:
-    registered_paths = {getattr(route, "path", None) for route in app.routes}
+    registered_paths = _registered_route_paths()
     expected_paths = {
         "/health",
         "/auth/register",
