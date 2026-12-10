@@ -16,6 +16,12 @@ if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
   exit 1
 }
 
+$existingBackend = Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($existingBackend) {
+  Write-Host "Port 8000 is already in use by PID $($existingBackend.OwningProcess). Stop it before starting a new backend server." -ForegroundColor Red
+  exit 1
+}
+
 $backendCmd = "Set-Location -LiteralPath '$backendDir'; & '$pythonExe' -m uvicorn app.main:app --app-dir '$backendDir' --reload --port 8000"
 $frontendCmd = "Set-Location -LiteralPath '$frontendDir'; npm run dev"
 

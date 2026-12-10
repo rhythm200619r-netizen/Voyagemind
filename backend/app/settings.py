@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = ""
     
     gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-20b"
     rapidapi_key: str = ""
 
     # FX rates expressed as currency units per 1 USD (used for non-USD budget normalization).

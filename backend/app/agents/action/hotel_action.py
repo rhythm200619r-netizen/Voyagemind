@@ -12,6 +12,7 @@ from app.agents.shared.contracts import ActionArtifact, ExecutionPlan, HotelOpti
 from app.agents.shared.llm_client import async_call_claude
 from app.agents.shared.prompt_templates import HOTEL_ACTION_SYSTEM
 from app.agents.shared.provider_cache import HOTEL_SEARCH_TTL, LOOKUP_TTL, cached
+from app.agents.shared.rapidapi_retry import rapidapi_get_with_backoff
 from app.agents.memory.store import MemoryStore
 from app.settings import settings
 
@@ -45,6 +46,7 @@ def _estimated_hotels(
             "total_usd": nightly_anchor * nights,
             "rating": 4.4,
             "perks": ["Walkable area", "Breakfast options", "Free cancellation"],
+            "is_estimated": True,
         },
         {
             "id": "estimated-hotel-boutique",
@@ -57,6 +59,7 @@ def _estimated_hotels(
             "total_usd": int(nightly_anchor * 1.16) * nights,
             "rating": 4.6,
             "perks": ["Local character", "Highly rated", "Transit nearby"],
+            "is_estimated": True,
         },
         {
             "id": "estimated-hotel-value",
@@ -69,6 +72,7 @@ def _estimated_hotels(
             "total_usd": int(nightly_anchor * 0.82) * nights,
             "rating": 4.1,
             "perks": ["Best price", "Easy commute", "Flexible dates"],
+            "is_estimated": True,
         },
     ]
 
@@ -134,12 +138,12 @@ async def _fetch_hotels_uncached(
 
     async with httpx.AsyncClient(timeout=_BOOKING_TIMEOUT) as client:
         async def resolve_city() -> dict[str, Any]:
-            location_resp = await client.get(
+            location_resp = await rapidapi_get_with_backoff(
+                client,
                 _BOOKING_LOCATIONS_URL,
                 headers=headers,
                 params={"query": destination},
             )
-            location_resp.raise_for_status()
             location_body = location_resp.json()
             if not isinstance(location_body, dict) or location_body.get("status") is False:
                 message = location_body.get("message") if isinstance(location_body, dict) else None
@@ -168,7 +172,8 @@ async def _fetch_hotels_uncached(
             resolve_city,
         )
 
-        resp = await client.get(
+        resp = await rapidapi_get_with_backoff(
+            client,
             _BOOKING_SEARCH_URL,
             headers=headers,
             params={
@@ -182,7 +187,6 @@ async def _fetch_hotels_uncached(
                 "languagecode": "en-us",
             },
         )
-        resp.raise_for_status()
         body = resp.json()
 
     if not isinstance(body, dict) or body.get("status") is False:
@@ -308,6 +312,7 @@ class HotelAction(ActionModule):
                         destination=destination,
                         checkin_date=checkin_date,
                         checkout_date=checkout_date,
+                        adults=constraints.travelers,
                     )
                     if not provider_hotels:
                         raise ValueError("Booking.com returned no results")
