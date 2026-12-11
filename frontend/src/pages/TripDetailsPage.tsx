@@ -165,16 +165,29 @@ export default function TripDetailsPage() {
         })
       }
 
-      const fetchRunAndEvents = async () => {
-        const foundRun = (await getRun(runId)) as AgentRunRow
-        if (cancelled) return
+      const fetchRunAndEvents = async (): Promise<AgentRunRow | null> => {
+        let foundRun: AgentRunRow | null = null
+        try {
+          foundRun = (await getRun(runId)) as AgentRunRow
+        } catch {
+          const { data: sbRun, error: sbRunErr } = await sb
+            .from('agent_runs')
+            .select('*')
+            .eq('id', runId)
+            .eq('user_id', user.id)
+            .maybeSingle()
+          if (sbRunErr) throw sbRunErr
+          foundRun = (sbRun as AgentRunRow | null) ?? null
+        }
+
+        if (cancelled) return null
         setRun(foundRun)
         setLoadState(foundRun ? 'ready' : 'not_found')
-        setSelectedFlightOfferId(foundRun.selected_flight_offer_id ?? null)
-        setSelectedHotelOfferId(foundRun.selected_hotel_offer_id ?? null)
+        setSelectedFlightOfferId(foundRun?.selected_flight_offer_id ?? null)
+        setSelectedHotelOfferId(foundRun?.selected_hotel_offer_id ?? null)
         if (!foundRun) {
           setEvents([])
-          return
+          return null
         }
 
         const { data: eventRows, error: eventErr } = await sb
@@ -186,16 +199,52 @@ export default function TripDetailsPage() {
         if (eventErr) throw eventErr
 
         for (const event of (eventRows as AgentEvent[]) ?? []) upsertEvent(event)
+        return foundRun
       }
 
-      const fetchOffers = async () => {
+      const fetchOffers = async (resolvedRun?: AgentRunRow | null) => {
         try {
           const nextOffers = await getRunOffers(runId)
+          if (cancelled) return
           setOffers(nextOffers)
           setOffersError(null)
         } catch (offerErr) {
-          setOffersError(offerErr instanceof Error ? offerErr.message : String(offerErr))
-          setOffers({ flight_offers: [], hotel_offers: [], booked: false })
+          try {
+            const [flightsRes, hotelsRes] = await Promise.all([
+              sb
+                .from('flight_offers')
+                .select(
+                  'id,created_at,provider,provider_offer_id,rank,destination,route,depart_date,return_date,depart_time,arrive_time,carrier,stops,price_usd,currency,raw_payload',
+                )
+                .eq('run_id', runId)
+                .eq('user_id', user.id)
+                .order('rank', { ascending: true }),
+              sb
+                .from('hotel_offers')
+                .select(
+                  'id,created_at,provider,provider_offer_id,rank,hotel_name,city,area,check_in,check_out,nights,nightly_usd,total_usd,rating,currency,raw_payload',
+                )
+                .eq('run_id', runId)
+                .eq('user_id', user.id)
+                .order('rank', { ascending: true }),
+            ])
+            if (flightsRes.error) throw flightsRes.error
+            if (hotelsRes.error) throw hotelsRes.error
+            if (cancelled) return
+            setOffers({
+              flight_offers: (flightsRes.data ?? []) as RunOffers['flight_offers'],
+              hotel_offers: (hotelsRes.data ?? []) as RunOffers['hotel_offers'],
+              booked: Boolean(resolvedRun?.booked),
+              booked_at: resolvedRun?.booked_at ?? null,
+              selected_flight_offer_id: resolvedRun?.selected_flight_offer_id ?? null,
+              selected_hotel_offer_id: resolvedRun?.selected_hotel_offer_id ?? null,
+            })
+            setOffersError(null)
+          } catch {
+            if (cancelled) return
+            setOffersError(offerErr instanceof Error ? offerErr.message : String(offerErr))
+            setOffers({ flight_offers: [], hotel_offers: [], booked: false })
+          }
         }
       }
 
@@ -241,14 +290,14 @@ export default function TripDetailsPage() {
           })
         })
 
-        await fetchRunAndEvents()
-        await fetchOffers()
+        const initialRun = await fetchRunAndEvents()
+        await fetchOffers(initialRun)
 
         intervalId = window.setInterval(async () => {
           if (cancelled) return
           try {
-            await fetchRunAndEvents()
-            await fetchOffers()
+            const polledRun = await fetchRunAndEvents()
+            await fetchOffers(polledRun)
             const latestStatus = (await sb.from('agent_runs').select('status').eq('id', runId).limit(1)).data?.[0]
               ?.status as string | undefined
             if (latestStatus && latestStatus !== 'running' && latestStatus !== 'queued') {
