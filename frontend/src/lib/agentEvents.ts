@@ -75,10 +75,24 @@ export function getItinerary(payload: Record<string, unknown> | null | undefined
     const obj = entry as Record<string, unknown>
     const day = typeof obj.day === 'number' ? obj.day : Number(obj.day)
     if (!Number.isFinite(day)) continue
+    const title =
+      typeof obj.title === 'string' && obj.title.trim()
+        ? obj.title.trim()
+        : typeof obj.theme === 'string' && obj.theme.trim()
+          ? obj.theme.trim()
+          : undefined
+    const scheduleNotes = [obj.morning, obj.afternoon, obj.evening]
+      .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+      .map((part) => part.trim())
+      .join(' · ')
+    const notes =
+      typeof obj.notes === 'string' && obj.notes.trim()
+        ? obj.notes.trim()
+        : scheduleNotes || undefined
     items.push({
       day,
-      title: typeof obj.title === 'string' ? obj.title : undefined,
-      notes: typeof obj.notes === 'string' ? obj.notes : undefined,
+      title,
+      notes,
     })
   }
   return items.length ? items : null

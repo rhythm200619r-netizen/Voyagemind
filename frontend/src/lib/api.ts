@@ -167,48 +167,54 @@ export async function getRun(runId: string): Promise<{
   }
 }
 
-export async function getRunOffers(runId: string): Promise<{
-  flight_offers: Array<{
-    id: string
-    created_at: string
-    provider: string
-    provider_offer_id: string
-    rank: number
-    destination?: string | null
-    route?: string | null
-    depart_date?: string | null
-    return_date?: string | null
-    depart_time?: string | null
-    arrive_time?: string | null
-    carrier?: string | null
-    stops?: number | null
-    price_usd?: number | null
-    currency?: string | null
-    raw_payload: Record<string, unknown>
-  }>
-  hotel_offers: Array<{
-    id: string
-    created_at: string
-    provider: string
-    provider_offer_id: string
-    rank: number
-    hotel_name?: string | null
-    city?: string | null
-    area?: string | null
-    check_in?: string | null
-    check_out?: string | null
-    nights?: number | null
-    nightly_usd?: number | null
-    total_usd?: number | null
-    rating?: number | null
-    currency?: string | null
-    raw_payload: Record<string, unknown>
-  }>
+export type FlightOfferRow = {
+  id: string
+  created_at: string
+  provider: string
+  provider_offer_id: string
+  rank: number
+  destination?: string | null
+  route?: string | null
+  depart_date?: string | null
+  return_date?: string | null
+  depart_time?: string | null
+  arrive_time?: string | null
+  carrier?: string | null
+  stops?: number | null
+  price_usd?: number | null
+  currency?: string | null
+  raw_payload: Record<string, unknown>
+}
+
+export type HotelOfferRow = {
+  id: string
+  created_at: string
+  provider: string
+  provider_offer_id: string
+  rank: number
+  hotel_name?: string | null
+  city?: string | null
+  area?: string | null
+  check_in?: string | null
+  check_out?: string | null
+  nights?: number | null
+  nightly_usd?: number | null
+  total_usd?: number | null
+  rating?: number | null
+  currency?: string | null
+  raw_payload: Record<string, unknown>
+}
+
+export type RunOffersData = {
+  flight_offers: FlightOfferRow[]
+  hotel_offers: HotelOfferRow[]
   booked: boolean
   booked_at?: string | null
   selected_flight_offer_id?: string | null
   selected_hotel_offer_id?: string | null
-}> {
+}
+
+export async function getRunOffers(runId: string): Promise<RunOffersData> {
   const token = await getAuthToken()
   if (!token) {
     throw new Error('Please log in to view trip offers.')

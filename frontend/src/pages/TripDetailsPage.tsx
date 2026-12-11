@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RealtimeChannel } from '@supabase/supabase-js'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { useAuth } from '../auth/AuthContext'
 import AgentEventFeed from '../components/AgentEventFeed'
 import CrossSellModal from '../components/CrossSellModal'
+import FullTripStepper, { type StepperStep } from '../components/FullTripStepper'
 import {
   bookRun,
   createRun,
@@ -14,9 +15,10 @@ import {
   markCrossSellPrompted,
   normalizeBookingMode,
   type BookingMode,
+  type RunOffersData,
 } from '../lib/api'
 import { supabase, supabaseConfigError } from '../supabase'
-import { formatBudgetDisplay, type AgentEvent } from '../lib/agentEvents'
+import { formatBudgetDisplay, getItinerary, type AgentEvent } from '../lib/agentEvents'
 
 type AgentRunRow = {
   id: string
@@ -30,48 +32,7 @@ type AgentRunRow = {
   selected_hotel_offer_id: string | null
 }
 
-type RunOffers = {
-  flight_offers: Array<{
-    id: string
-    created_at: string
-    provider: string
-    provider_offer_id: string
-    rank: number
-    destination?: string | null
-    route?: string | null
-    depart_date?: string | null
-    return_date?: string | null
-    depart_time?: string | null
-    arrive_time?: string | null
-    carrier?: string | null
-    stops?: number | null
-    price_usd?: number | null
-    currency?: string | null
-    raw_payload: Record<string, unknown>
-  }>
-  hotel_offers: Array<{
-    id: string
-    created_at: string
-    provider: string
-    provider_offer_id: string
-    rank: number
-    hotel_name?: string | null
-    city?: string | null
-    area?: string | null
-    check_in?: string | null
-    check_out?: string | null
-    nights?: number | null
-    nightly_usd?: number | null
-    total_usd?: number | null
-    rating?: number | null
-    currency?: string | null
-    raw_payload: Record<string, unknown>
-  }>
-  booked: boolean
-  booked_at?: string | null
-  selected_flight_offer_id?: string | null
-  selected_hotel_offer_id?: string | null
-}
+type RunOffers = RunOffersData
 
 type InsertPayload<T> = {
   new: T
@@ -114,6 +75,7 @@ export default function TripDetailsPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const params = useParams<{ runId: string }>()
+  const [searchParams, setSearchParams] = useSearchParams()
   const runId = params.runId ?? ''
 
   const [run, setRun] = useState<AgentRunRow | null>(null)
@@ -312,12 +274,125 @@ export default function TripDetailsPage() {
 
   const isBooked = Boolean(run?.booked)
   const bookingMode: BookingMode = normalizeBookingMode(run?.metadata?.mode)
+  const isFullStepperMode = Boolean(run && bookingMode === 'full' && !isBooked)
+  const isRunInProgress = Boolean(run && (run.status === 'running' || run.status === 'queued'))
   const showFlights = bookingMode !== 'stays'
   const showHotels = bookingMode !== 'flights'
+
+  const rawStepParam = searchParams.get('step')
+  const urlFlightParam = asNonEmptyString(searchParams.get('flight'))
+  const urlHotelParam = asNonEmptyString(searchParams.get('hotel'))
+
+  const urlMatchedFlightOffer =
+    isFullStepperMode && urlFlightParam
+      ? offers?.flight_offers.find((offer) => offer.id === urlFlightParam) ?? null
+      : null
+  const urlMatchedHotelOffer =
+    isFullStepperMode && urlHotelParam
+      ? offers?.hotel_offers.find((offer) => offer.id === urlHotelParam) ?? null
+      : null
+
+  const effectiveFlightOfferId = isFullStepperMode ? (urlMatchedFlightOffer?.id ?? null) : selectedFlightOfferId
+  const effectiveHotelOfferId = isFullStepperMode ? (urlMatchedHotelOffer?.id ?? null) : selectedHotelOfferId
+
   const hasRequiredSelections =
-    (!showFlights || Boolean(selectedFlightOfferId)) && (!showHotels || Boolean(selectedHotelOfferId))
-  const selectedFlightOffer = offers?.flight_offers.find((offer) => offer.id === selectedFlightOfferId) ?? null
-  const selectedHotelOffer = offers?.hotel_offers.find((offer) => offer.id === selectedHotelOfferId) ?? null
+    (!showFlights || Boolean(effectiveFlightOfferId)) && (!showHotels || Boolean(effectiveHotelOfferId))
+  const selectedFlightOffer = isFullStepperMode
+    ? urlMatchedFlightOffer
+    : offers?.flight_offers.find((offer) => offer.id === selectedFlightOfferId) ?? null
+  const selectedHotelOffer = isFullStepperMode
+    ? urlMatchedHotelOffer
+    : offers?.hotel_offers.find((offer) => offer.id === selectedHotelOfferId) ?? null
+
+  const stepperFlightReady = Boolean(offers && offers.flight_offers.length > 0 && selectedFlightOffer)
+  const stepperHotelReady = Boolean(offers && offers.hotel_offers.length > 0 && selectedHotelOffer)
+  const parsedRequestedStep: StepperStep = rawStepParam === '3' ? 3 : rawStepParam === '2' ? 2 : 1
+  const stepperActiveStep: StepperStep =
+    parsedRequestedStep === 3 && stepperFlightReady && stepperHotelReady
+      ? 3
+      : parsedRequestedStep >= 2 && stepperFlightReady
+        ? 2
+        : 1
+
+  const updateStepperParams = useCallback(
+    (next: { step?: StepperStep; flight?: string | null; hotel?: string | null }) => {
+      setSearchParams(
+        (prev) => {
+          const nextParams = new URLSearchParams(prev)
+          if (next.step !== undefined) {
+            nextParams.set('step', String(next.step))
+          }
+          if (next.flight !== undefined) {
+            if (next.flight) nextParams.set('flight', next.flight)
+            else nextParams.delete('flight')
+          }
+          if (next.hotel !== undefined) {
+            if (next.hotel) nextParams.set('hotel', next.hotel)
+            else nextParams.delete('hotel')
+          }
+          return nextParams
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
+
+  useEffect(() => {
+    if (!isFullStepperMode || !offers || isRunInProgress) return
+
+    const hasFlightList = offers.flight_offers.length > 0
+    const hasHotelList = offers.hotel_offers.length > 0
+
+    const validFlight = hasFlightList
+      ? offers.flight_offers.some((offer) => offer.id === urlFlightParam)
+        ? urlFlightParam
+        : null
+      : urlFlightParam
+
+    const validHotel = hasHotelList
+      ? offers.hotel_offers.some((offer) => offer.id === urlHotelParam)
+        ? urlHotelParam
+        : null
+      : urlHotelParam
+
+    const flightReady = hasFlightList && Boolean(validFlight)
+    const hotelReady = hasHotelList && Boolean(validHotel)
+    const earliestIncomplete: StepperStep = !flightReady ? 1 : !hotelReady ? 2 : 3
+
+    const parsedStep: StepperStep | null =
+      rawStepParam === '1' ? 1 : rawStepParam === '2' ? 2 : rawStepParam === '3' ? 3 : null
+    const isStepReachable =
+      parsedStep === 1 || (parsedStep === 2 && flightReady) || (parsedStep === 3 && flightReady && hotelReady)
+
+    const flightWasDropped = Boolean(urlFlightParam && !validFlight)
+    const hotelWasDropped = Boolean(urlHotelParam && !validHotel)
+
+    const targetStep: StepperStep =
+      parsedStep !== null && isStepReachable && !flightWasDropped && !(parsedStep === 3 && hotelWasDropped)
+        ? parsedStep
+        : earliestIncomplete
+
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.set('step', String(targetStep))
+    if (validFlight) nextParams.set('flight', validFlight)
+    else nextParams.delete('flight')
+    if (validHotel) nextParams.set('hotel', validHotel)
+    else nextParams.delete('hotel')
+
+    if (nextParams.toString() !== searchParams.toString()) {
+      setSearchParams(nextParams, { replace: true })
+    }
+  }, [
+    isFullStepperMode,
+    isRunInProgress,
+    offers,
+    rawStepParam,
+    searchParams,
+    setSearchParams,
+    urlFlightParam,
+    urlHotelParam,
+  ])
 
   const profilingEvent = [...events].reverse().find((ev) => ev.event_type === 'profiling_complete' && ev.payload)
   const profilingPayload = profilingEvent?.payload as Record<string, unknown> | undefined
@@ -327,6 +402,8 @@ export default function TripDetailsPage() {
       : undefined
   const resultEvent = [...events].reverse().find((ev) => ev.event_type === 'result' && ev.payload)
   const resultPayload = resultEvent?.payload as Record<string, unknown> | undefined
+  const itineraryEvent = [...events].reverse().find((ev) => ev.event_type === 'itinerary_drafted' && ev.payload)
+  const planningEvent = [...events].reverse().find((ev) => ev.event_type === 'planning_complete')
 
   const crossSellDestination =
     asNonEmptyString(profilingPayload?.destination) ??
@@ -378,6 +455,22 @@ export default function TripDetailsPage() {
           typeof ev.payload.budget_usd === 'number' ||
           typeof ev.payload.budget === 'number'),
     )
+  const budgetUsd =
+    typeof budgetEvent?.payload?.budget_usd === 'number'
+      ? budgetEvent.payload.budget_usd
+      : typeof budgetEvent?.payload?.budget === 'number'
+        ? budgetEvent.payload.budget
+        : typeof resultPayload?.budget_usd === 'number'
+          ? resultPayload.budget_usd
+          : typeof resultPayload?.budget === 'number'
+            ? resultPayload.budget
+            : null
+
+  const itinerarySummary =
+    getItinerary(resultPayload) ?? getItinerary(itineraryEvent?.payload as Record<string, unknown> | undefined)
+  const planSummary =
+    asNonEmptyString(resultPayload?.plan_summary) ?? asNonEmptyString(planningEvent?.content)
+
   const budgetDisplay = budgetEvent?.payload
     ? formatBudgetDisplay({
         budgetUsd:
@@ -411,8 +504,8 @@ export default function TripDetailsPage() {
     try {
       const result = await bookRun(
         runId,
-        showFlights ? selectedFlightOfferId : null,
-        showHotels ? selectedHotelOfferId : null,
+        showFlights ? effectiveFlightOfferId : null,
+        showHotels ? effectiveHotelOfferId : null,
       )
       setRun((prev) =>
         prev
@@ -438,6 +531,18 @@ export default function TripDetailsPage() {
       )
       setSelectedFlightOfferId(result.flight_offer_id)
       setSelectedHotelOfferId(result.hotel_offer_id)
+      if (isFullStepperMode) {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev)
+            next.delete('step')
+            next.delete('flight')
+            next.delete('hotel')
+            return next
+          },
+          { replace: true },
+        )
+      }
       setBookingMessage('Trip booked successfully. My Trips will now show this booking only.')
 
       const alreadyPrompted = Boolean(run.metadata?.cross_sell_prompted)
@@ -602,7 +707,7 @@ export default function TripDetailsPage() {
     const currency = offer.currency ?? 'USD'
     const stopsText = typeof offer.stops === 'number' ? `${offer.stops} stop${offer.stops === 1 ? '' : 's'}` : null
     const timeText = offer.depart_time && offer.arrive_time ? `${offer.depart_time} - ${offer.arrive_time}` : null
-    const selected = selectedFlightOfferId === offer.id
+    const selected = effectiveFlightOfferId === offer.id
     const disabled = isBooked
 
     return (
@@ -612,7 +717,11 @@ export default function TripDetailsPage() {
         disabled={disabled}
         aria-pressed={selected}
         onClick={() => {
-          setSelectedFlightOfferId(offer.id)
+          if (isFullStepperMode) {
+            updateStepperParams({ step: stepperActiveStep, flight: offer.id })
+          } else {
+            setSelectedFlightOfferId(offer.id)
+          }
           setBookingError(null)
           setBookingMessage(null)
         }}
@@ -667,7 +776,7 @@ export default function TripDetailsPage() {
     const nightsText = typeof offer.nights === 'number' && offer.nights > 0 ? `${offer.nights} night${offer.nights === 1 ? '' : 's'}` : null
     const ratingText = typeof offer.rating === 'number' ? `Rating ${offer.rating.toFixed(1)}` : null
     const currency = offer.currency ?? 'USD'
-    const selected = selectedHotelOfferId === offer.id
+    const selected = effectiveHotelOfferId === offer.id
     const disabled = isBooked
 
     return (
@@ -677,7 +786,11 @@ export default function TripDetailsPage() {
         disabled={disabled}
         aria-pressed={selected}
         onClick={() => {
-          setSelectedHotelOfferId(offer.id)
+          if (isFullStepperMode) {
+            updateStepperParams({ step: stepperActiveStep, hotel: offer.id })
+          } else {
+            setSelectedHotelOfferId(offer.id)
+          }
           setBookingError(null)
           setBookingMessage(null)
         }}
@@ -816,14 +929,18 @@ export default function TripDetailsPage() {
               ? 'Choose your flight'
               : bookingMode === 'stays'
                 ? 'Choose your stay'
-                : 'Choose flights and stay'}
+                : isFullStepperMode
+                  ? 'Book your trip'
+                  : 'Choose flights and stay'}
           </h2>
           <span className="font-mono text-xs text-[color:var(--body-muted)]">
             {bookingMode === 'flights'
               ? 'Select a flight to continue'
               : bookingMode === 'stays'
                 ? 'Select a stay to continue'
-                : 'Select one of each to continue'}
+                : isFullStepperMode
+                  ? 'Complete each step to confirm'
+                  : 'Select one of each to continue'}
           </span>
         </div>
 
@@ -852,119 +969,145 @@ export default function TripDetailsPage() {
           </div>
         ) : null}
 
-        <div className="grid gap-3 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
-                Selection
-              </div>
-              <div className="mt-1 text-sm text-[color:var(--page-text)]">
-                {bookingMode === 'flights'
-                  ? 'Pick a flight, then confirm.'
-                  : bookingMode === 'stays'
-                    ? 'Pick a stay, then confirm.'
-                    : 'Pick one flight and one stay, then confirm.'}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleBookTrip}
-              disabled={isBooked || isBooking || !hasRequiredSelections}
-              className="vm-primary-button shrink-0 px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isBooked ? 'Booked' : isBooking ? 'Booking...' : 'Confirm booking'}
-            </button>
-          </div>
-
-          <div className={`grid gap-2 text-sm text-[color:var(--body-muted)] ${bookingMode === 'full' ? 'sm:grid-cols-2' : ''}`}>
-            {showFlights ? (
-              <div>
-                Flight: <span className="font-medium text-[color:var(--page-text)]">{selectedFlightOffer ? selectedFlightOffer.carrier ?? selectedFlightOffer.provider_offer_id : 'Select a flight'}</span>
-              </div>
-            ) : null}
-            {showHotels ? (
-              <div>
-                Hotel: <span className="font-medium text-[color:var(--page-text)]">{selectedHotelOffer ? selectedHotelOffer.hotel_name ?? selectedHotelOffer.provider_offer_id : 'Select a hotel'}</span>
-              </div>
-            ) : null}
-          </div>
-
-          {!hasRequiredSelections ? (
-            <div className="font-mono text-xs text-[color:var(--body-muted)]">
-              {bookingMode === 'flights'
-                ? 'Confirm booking turns on after a flight is selected.'
-                : bookingMode === 'stays'
-                  ? 'Confirm booking turns on after a stay is selected.'
-                  : 'Confirm booking turns on after both selections are made.'}
-            </div>
-          ) : null}
-
-          {run?.booked_at ? (
-            <div className="font-mono text-xs text-emerald-700 dark:text-emerald-300">
-              Booked at {new Date(run.booked_at).toLocaleString()}
-            </div>
-          ) : null}
-        </div>
-
-        {offers ? (
-          <div className="grid gap-5">
-            {showFlights ? (
-              <div className="grid gap-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
-                    Flights
-                  </div>
-                  <div className="text-xs text-[color:var(--body-muted)]">Pick one flight option</div>
-                </div>
-                {offers.flight_offers.length > 0 ? (
-                  <div className="grid gap-2.5">
-                    {offers.flight_offers.map((offer) => renderFlightCard(offer))}
-                  </div>
-                ) : (
-                  <div className="rounded-2xl border border-[var(--surface-border)] p-3.5 text-sm text-[color:var(--body-muted)]">
-                    Flight options are still being prepared for this trip.
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            {showHotels ? (
-              <div className="grid gap-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
-                    Hotels
-                  </div>
-                  <div className="text-xs text-[color:var(--body-muted)]">Pick one stay option</div>
-                </div>
-                {offers.hotel_offers.length > 0 ? (
-                  <div className="grid gap-2.5">
-                    {offers.hotel_offers.map((offer) => renderHotelCard(offer))}
-                  </div>
-                ) : (
-                  <div className="rounded-2xl border border-[var(--surface-border)] p-3.5 text-sm text-[color:var(--body-muted)]">
-                    Stay options are still being prepared for this trip.
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            <div className="grid gap-2 rounded-2xl border border-[var(--surface-border)] p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
-                  Selections
-                </div>
-                <div className="text-xs text-[color:var(--body-muted)]">
-                  {bookingMode === 'flights'
-                    ? 'Your selected flight appears above'
-                    : bookingMode === 'stays'
-                      ? 'Your selected stay appears above'
-                      : 'Your selected flight and stay appear above'}
-                </div>
-              </div>
-            </div>
-          </div>
+        {isFullStepperMode ? (
+          <FullTripStepper
+            activeStep={stepperActiveStep}
+            offers={offers}
+            selectedFlightOffer={selectedFlightOffer}
+            selectedHotelOffer={selectedHotelOffer}
+            isRunInProgress={isRunInProgress}
+            isBooking={isBooking}
+            budgetDisplay={budgetDisplay}
+            budgetUsd={budgetUsd}
+            planSummary={planSummary}
+            itinerary={itinerarySummary}
+            renderFlightCard={renderFlightCard}
+            renderHotelCard={renderHotelCard}
+            onStepChange={(nextStep) => {
+              setBookingError(null)
+              updateStepperParams({ step: nextStep })
+            }}
+            onConfirmBooking={() => {
+              void handleBookTrip()
+            }}
+          />
         ) : (
-          <div className="text-sm text-[color:var(--body-muted)]">Options will appear here as soon as planning finishes.</div>
+          <>
+            <div className="grid gap-3 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                    Selection
+                  </div>
+                  <div className="mt-1 text-sm text-[color:var(--page-text)]">
+                    {bookingMode === 'flights'
+                      ? 'Pick a flight, then confirm.'
+                      : bookingMode === 'stays'
+                        ? 'Pick a stay, then confirm.'
+                        : 'Pick one flight and one stay, then confirm.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleBookTrip}
+                  disabled={isBooked || isBooking || !hasRequiredSelections}
+                  className="vm-primary-button shrink-0 px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isBooked ? 'Booked' : isBooking ? 'Booking...' : 'Confirm booking'}
+                </button>
+              </div>
+
+              <div className={`grid gap-2 text-sm text-[color:var(--body-muted)] ${bookingMode === 'full' ? 'sm:grid-cols-2' : ''}`}>
+                {showFlights ? (
+                  <div>
+                    Flight: <span className="font-medium text-[color:var(--page-text)]">{selectedFlightOffer ? selectedFlightOffer.carrier ?? selectedFlightOffer.provider_offer_id : 'Select a flight'}</span>
+                  </div>
+                ) : null}
+                {showHotels ? (
+                  <div>
+                    Hotel: <span className="font-medium text-[color:var(--page-text)]">{selectedHotelOffer ? selectedHotelOffer.hotel_name ?? selectedHotelOffer.provider_offer_id : 'Select a hotel'}</span>
+                  </div>
+                ) : null}
+              </div>
+
+              {!hasRequiredSelections ? (
+                <div className="font-mono text-xs text-[color:var(--body-muted)]">
+                  {bookingMode === 'flights'
+                    ? 'Confirm booking turns on after a flight is selected.'
+                    : bookingMode === 'stays'
+                      ? 'Confirm booking turns on after a stay is selected.'
+                      : 'Confirm booking turns on after both selections are made.'}
+                </div>
+              ) : null}
+
+              {run?.booked_at ? (
+                <div className="font-mono text-xs text-emerald-700 dark:text-emerald-300">
+                  Booked at {new Date(run.booked_at).toLocaleString()}
+                </div>
+              ) : null}
+            </div>
+
+            {offers ? (
+              <div className="grid gap-5">
+                {showFlights ? (
+                  <div className="grid gap-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                        Flights
+                      </div>
+                      <div className="text-xs text-[color:var(--body-muted)]">Pick one flight option</div>
+                    </div>
+                    {offers.flight_offers.length > 0 ? (
+                      <div className="grid gap-2.5">
+                        {offers.flight_offers.map((offer) => renderFlightCard(offer))}
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border border-[var(--surface-border)] p-3.5 text-sm text-[color:var(--body-muted)]">
+                        Flight options are still being prepared for this trip.
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                {showHotels ? (
+                  <div className="grid gap-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                        Hotels
+                      </div>
+                      <div className="text-xs text-[color:var(--body-muted)]">Pick one stay option</div>
+                    </div>
+                    {offers.hotel_offers.length > 0 ? (
+                      <div className="grid gap-2.5">
+                        {offers.hotel_offers.map((offer) => renderHotelCard(offer))}
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border border-[var(--surface-border)] p-3.5 text-sm text-[color:var(--body-muted)]">
+                        Stay options are still being prepared for this trip.
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                <div className="grid gap-2 rounded-2xl border border-[var(--surface-border)] p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                      Selections
+                    </div>
+                    <div className="text-xs text-[color:var(--body-muted)]">
+                      {bookingMode === 'flights'
+                        ? 'Your selected flight appears above'
+                        : bookingMode === 'stays'
+                          ? 'Your selected stay appears above'
+                          : 'Your selected flight and stay appear above'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="text-sm text-[color:var(--body-muted)]">Options will appear here as soon as planning finishes.</div>
+            )}
+          </>
         )}
       </section>
       ) : null}
