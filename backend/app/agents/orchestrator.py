@@ -105,6 +105,31 @@ async def run_orchestration(
             artifacts.extend(await hotel_action.run(run=run_ctx, plan=plan, state=state, memory_store=memory))
         itinerary, flight_options, hotel_options = unpack_action_artifacts(artifacts)
 
+        if run_mode == RunMode.FULL:
+            itinerary_artifact = next(
+                (a for a in artifacts if a.artifact_type == "itinerary" and isinstance(a.payload, dict)),
+                None,
+            )
+            if itinerary_artifact is not None:
+                itinerary_options = itinerary_artifact.payload.get("itinerary_options")
+                if isinstance(itinerary_options, list) and itinerary_options:
+                    metadata_patch: dict[str, object] = {
+                        "itinerary_options": itinerary_options,
+                        "selected_itinerary_id": itinerary_artifact.payload.get("selected_itinerary_id")
+                        or itinerary_options[0].get("id"),
+                        "itinerary_refresh_count": 0,
+                        "itinerary_previous_titles": itinerary_artifact.payload.get("itinerary_previous_titles")
+                        or [opt.get("title") for opt in itinerary_options if isinstance(opt, dict) and opt.get("title")],
+                    }
+                    if itinerary_artifact.payload.get("itinerary_generation_error"):
+                        metadata_patch["itinerary_generation_error"] = itinerary_artifact.payload["itinerary_generation_error"]
+                    else:
+                        metadata_patch["itinerary_generation_error"] = None
+                    try:
+                        memory.merge_run_metadata(run_id=run_id, patch=metadata_patch)
+                    except Exception as meta_exc:  # noqa: BLE001
+                        logger.warning("Failed to persist itinerary options metadata for run %s: %s", run_id, type(meta_exc).__name__)
+
         flight_budget = plan.budget_split.get("flight") if plan.budget_split else None
         hotel_budget = plan.budget_split.get("hotel") if plan.budget_split else None
         memory.emit_mvp_post_action_events(

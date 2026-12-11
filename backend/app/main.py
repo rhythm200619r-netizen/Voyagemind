@@ -10,8 +10,10 @@ import logging
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
 
+import asyncio
 from datetime import date, datetime, timezone
 from typing import Any, Literal
+from uuid import uuid4
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,6 +22,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.agents.action.flight_action import _estimated_flights
 from app.agents.action.hotel_action import _estimated_hotels
+from app.agents.action.itinerary_options import generate_itinerary_options
 from app.agents.orchestrator import run_orchestration
 from app.agents.memory import MemoryStore
 from app.agents.memory.store import NON_TRAVEL_DNA_PREFERENCE_KEYS
@@ -48,6 +51,17 @@ app.add_middleware(
 BookingMode = Literal["flights", "stays", "full"]
 
 preview_rate_limiter = InMemoryRateLimiter(max_requests=30, window_seconds=60.0)
+itinerary_refresh_rate_limiter = InMemoryRateLimiter(max_requests=10, window_seconds=60.0)
+MAX_ITINERARY_REFRESHES = 5
+_itinerary_refresh_locks: dict[str, asyncio.Lock] = {}
+
+
+def _get_refresh_lock(run_id: str) -> asyncio.Lock:
+    lock = _itinerary_refresh_locks.get(run_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _itinerary_refresh_locks[run_id] = lock
+    return lock
 
 
 def _validate_run_dates(depart_date: date | None, return_date: date | None) -> None:
@@ -120,6 +134,24 @@ class CreateRunResponse(BaseModel):
 class CrossSellPromptedResponse(BaseModel):
     run_id: str
     cross_sell_prompted: bool
+
+
+class ItinerarySelectionRequest(BaseModel):
+    option_id: str = Field(..., min_length=1, max_length=120)
+
+
+class ItinerarySelectionResponse(BaseModel):
+    run_id: str
+    selected_itinerary_id: str
+
+
+class RefreshItineraryOptionsResponse(BaseModel):
+    run_id: str
+    itinerary_options: list[dict[str, Any]]
+    selected_itinerary_id: str
+    refresh_count: int
+    max_refreshes: int
+    remaining_refreshes: int
 
 
 class RegisterRequest(BaseModel):
@@ -812,16 +844,34 @@ def book_run(
         selected_hotel_id = hotel_offer_id
 
     booked_at = datetime.now(timezone.utc).isoformat()
+    update_fields: dict[str, Any] = {
+        "booked": True,
+        "booked_at": booked_at,
+        "selected_flight_offer_id": selected_flight_id,
+        "selected_hotel_offer_id": selected_hotel_id,
+    }
+
+    if run_mode == "full":
+        raw_options = metadata.get("itinerary_options")
+        if isinstance(raw_options, list) and raw_options:
+            valid_options = [opt for opt in raw_options if isinstance(opt, dict) and opt.get("id")]
+            if valid_options:
+                chosen_id = metadata.get("selected_itinerary_id")
+                chosen_option = next(
+                    (opt for opt in valid_options if opt.get("id") == chosen_id),
+                    valid_options[0],
+                )
+                update_fields["metadata"] = _merge_run_metadata(
+                    metadata,
+                    {
+                        "selected_itinerary_id": chosen_option["id"],
+                        "booked_itinerary": chosen_option,
+                    },
+                )
+
     update_res = (
         supabase.table("agent_runs")
-        .update(
-            {
-                "booked": True,
-                "booked_at": booked_at,
-                "selected_flight_offer_id": selected_flight_id,
-                "selected_hotel_offer_id": selected_hotel_id,
-            }
-        )
+        .update(update_fields)
         .eq("id", run_id)
         .eq("user_id", user_id)
         .eq("booked", False)
@@ -875,6 +925,266 @@ def mark_cross_sell_prompted(
     )
 
     return CrossSellPromptedResponse(run_id=run_id, cross_sell_prompted=True)
+
+
+@app.post("/runs/{run_id}/itinerary-selection", response_model=ItinerarySelectionResponse)
+def select_itinerary_option(
+    run_id: str,
+    req: ItinerarySelectionRequest,
+    authorization: str | None = Header(default=None),
+) -> ItinerarySelectionResponse:
+    user_id = _get_user_id_from_auth_header(authorization)
+
+    try:
+        supabase = get_supabase_admin_client()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    run_res = (
+        supabase.table("agent_runs")
+        .select("id,user_id,booked,metadata")
+        .eq("id", run_id)
+        .maybe_single()
+        .execute()
+    )
+    if not run_res.data:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    run_row = run_res.data
+    if run_row.get("user_id") != user_id:
+        raise HTTPException(status_code=403, detail="You do not own this trip")
+    if run_row.get("booked"):
+        raise HTTPException(status_code=409, detail="This trip is already booked")
+
+    metadata = run_row.get("metadata") if isinstance(run_row.get("metadata"), dict) else {}
+    run_mode = normalize_run_mode(metadata.get("mode")).value
+    if run_mode != "full":
+        raise HTTPException(status_code=400, detail="Itinerary selection is only supported for full-trip runs")
+
+    raw_options = metadata.get("itinerary_options")
+    if not isinstance(raw_options, list) or not raw_options:
+        raise HTTPException(status_code=400, detail="No itinerary options available for this trip")
+
+    target_id = req.option_id.strip()
+    matched = next(
+        (opt for opt in raw_options if isinstance(opt, dict) and opt.get("id") == target_id),
+        None,
+    )
+    if matched is None:
+        raise HTTPException(status_code=400, detail="Selected itinerary option_id was not found")
+
+    updated_metadata = _merge_run_metadata(metadata, {"selected_itinerary_id": target_id})
+    (
+        supabase.table("agent_runs")
+        .update({"metadata": updated_metadata})
+        .eq("id", run_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+
+    return ItinerarySelectionResponse(
+        run_id=run_id,
+        selected_itinerary_id=target_id,
+    )
+
+
+@app.post("/runs/{run_id}/itinerary-options/refresh", response_model=RefreshItineraryOptionsResponse)
+async def refresh_itinerary_options(
+    run_id: str,
+    authorization: str | None = Header(default=None),
+) -> RefreshItineraryOptionsResponse:
+    user_id = _get_user_id_from_auth_header(authorization)
+    itinerary_refresh_rate_limiter.check_and_record(user_id)
+
+    try:
+        supabase = get_supabase_admin_client()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    run_res = (
+        supabase.table("agent_runs")
+        .select("id,user_id,prompt,booked,metadata")
+        .eq("id", run_id)
+        .maybe_single()
+        .execute()
+    )
+    if not run_res.data:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    run_row = run_res.data
+    if run_row.get("user_id") != user_id:
+        raise HTTPException(status_code=403, detail="You do not own this trip")
+    if run_row.get("booked"):
+        raise HTTPException(status_code=409, detail="This trip is already booked")
+
+    metadata = run_row.get("metadata") if isinstance(run_row.get("metadata"), dict) else {}
+    run_mode = normalize_run_mode(metadata.get("mode")).value
+    if run_mode != "full":
+        raise HTTPException(status_code=400, detail="Itinerary refresh is only supported for full-trip runs")
+
+    initial_count = int(metadata.get("itinerary_refresh_count") or 0)
+    if initial_count >= MAX_ITINERARY_REFRESHES:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Maximum {MAX_ITINERARY_REFRESHES} itinerary refreshes reached for this trip.",
+        )
+
+    prompt_text = run_row.get("prompt") if isinstance(run_row.get("prompt"), str) else ""
+    parsed = parse_prompt_fields(prompt_text)
+
+    destination = parsed.destination or "Anywhere"
+    days = parsed.days or 3
+    interests: list[str] = []
+    budget_usd: int | None = None
+    budget_amount: int | None = None
+    budget_currency: str | None = None
+    daily_budget: int | None = None
+    travel_style = "balanced"
+    travelers = parsed.travelers or 1
+
+    try:
+        events_res = (
+            supabase.table("agent_events")
+            .select("event_type,payload")
+            .eq("run_id", run_id)
+            .execute()
+        )
+        for ev in events_res.data or []:
+            ev_type = ev.get("event_type")
+            payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+            if ev_type == "profiling_complete":
+                if isinstance(payload.get("destination"), str) and payload["destination"].strip():
+                    destination = payload["destination"].strip()
+                if isinstance(payload.get("days"), (int, float)) and payload["days"] >= 1:
+                    days = int(payload["days"])
+                if isinstance(payload.get("interests"), list):
+                    interests = [str(x).strip() for x in payload["interests"] if isinstance(x, str) and x.strip()]
+                if isinstance(payload.get("budget_usd"), (int, float)):
+                    budget_usd = int(payload["budget_usd"])
+                if isinstance(payload.get("budget_amount"), (int, float)):
+                    budget_amount = int(payload["budget_amount"])
+                if isinstance(payload.get("budget_currency"), str):
+                    budget_currency = payload["budget_currency"]
+                if isinstance(payload.get("travelers"), (int, float)) and payload["travelers"] >= 1:
+                    travelers = int(payload["travelers"])
+                flags = payload.get("intent_flags")
+                if isinstance(flags, dict) and isinstance(flags.get("travel_style"), str):
+                    travel_style = flags["travel_style"]
+            elif ev_type == "planning_complete":
+                split = payload.get("budget_split")
+                if isinstance(split, dict) and isinstance(split.get("daily_spending"), (int, float)):
+                    daily_budget = int(split["daily_spending"])
+    except Exception:
+        pass
+
+    memory = MemoryStore(supabase=supabase)
+    past_preferences = memory.get_user_preferences(user_id=user_id)
+    relevant_memories = memory.get_relevant_memories(user_id=user_id, query_text=prompt_text) if prompt_text.strip() else []
+
+    previous_titles_raw = metadata.get("itinerary_previous_titles")
+    avoid_titles: list[str] = (
+        [str(t).strip() for t in previous_titles_raw if isinstance(t, str) and t.strip()]
+        if isinstance(previous_titles_raw, list)
+        else []
+    )
+    avoid_places: list[str] = []
+    current_options = metadata.get("itinerary_options")
+    if isinstance(current_options, list):
+        for opt in current_options:
+            if not isinstance(opt, dict):
+                continue
+            title = opt.get("title")
+            if isinstance(title, str) and title.strip() and title.strip() not in avoid_titles:
+                avoid_titles.append(title.strip())
+            highlights = opt.get("highlights")
+            if isinstance(highlights, list):
+                for h in highlights[:3]:
+                    if isinstance(h, str) and h.strip():
+                        avoid_places.append(h.strip())
+
+    try:
+        gen_result = await generate_itinerary_options(
+            run_id=run_id,
+            destination=destination,
+            days=days,
+            interests=interests,
+            budget_usd=budget_usd,
+            budget_amount=budget_amount,
+            budget_currency=budget_currency,
+            daily_budget=daily_budget,
+            travel_style=travel_style,
+            travelers=travelers,
+            past_preferences=past_preferences,
+            relevant_memories=relevant_memories,
+            avoid_titles=avoid_titles,
+            avoid_places=avoid_places,
+            allow_fallback=False,
+            id_prefix=f"opt-r{initial_count + 1}-{uuid4().hex[:4]}",
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to generate fresh itinerary options right now. Please try again.",
+        ) from exc
+
+    new_options = gen_result.options
+    new_selected_id = new_options[0]["id"]
+    seen_titles: list[str] = list(avoid_titles)
+    for opt in new_options:
+        t = opt.get("title")
+        if isinstance(t, str) and t.strip() and t.strip() not in seen_titles:
+            seen_titles.append(t.strip())
+
+    lock = _get_refresh_lock(run_id)
+    async with lock:
+        latest_res = (
+            supabase.table("agent_runs")
+            .select("id,booked,metadata")
+            .eq("id", run_id)
+            .eq("user_id", user_id)
+            .maybe_single()
+            .execute()
+        )
+        if not latest_res.data:
+            raise HTTPException(status_code=404, detail="Run not found")
+        if latest_res.data.get("booked"):
+            raise HTTPException(status_code=409, detail="This trip is already booked")
+
+        latest_meta = latest_res.data.get("metadata") if isinstance(latest_res.data.get("metadata"), dict) else {}
+        latest_count = int(latest_meta.get("itinerary_refresh_count") or 0)
+        if latest_count != initial_count:
+            raise HTTPException(
+                status_code=409,
+                detail="Itinerary options were already refreshed by a concurrent request. Please review the latest options.",
+            )
+
+        next_count = latest_count + 1
+        updated_metadata = _merge_run_metadata(
+            latest_meta,
+            {
+                "itinerary_options": new_options,
+                "selected_itinerary_id": new_selected_id,
+                "itinerary_refresh_count": next_count,
+                "itinerary_previous_titles": seen_titles[-30:],
+                "itinerary_generation_error": None,
+            },
+        )
+        (
+            supabase.table("agent_runs")
+            .update({"metadata": updated_metadata})
+            .eq("id", run_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
+
+    return RefreshItineraryOptionsResponse(
+        run_id=run_id,
+        itinerary_options=new_options,
+        selected_itinerary_id=new_selected_id,
+        refresh_count=next_count,
+        max_refreshes=MAX_ITINERARY_REFRESHES,
+        remaining_refreshes=max(0, MAX_ITINERARY_REFRESHES - next_count),
+    )
 
 
 @app.get("/runs")

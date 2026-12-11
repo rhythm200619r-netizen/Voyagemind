@@ -38,6 +38,14 @@ def _extract_preferences_with_llm(result_payload: dict[str, Any]) -> dict[str, s
     if not groq_api_key:
         return {}
 
+    def merge_run_metadata(self, *, run_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        """Read-modify-write merge patch into agent_runs.metadata, preserving existing keys."""
+        existing = self.get_run_metadata(run_id=run_id)
+        merged = dict(existing)
+        merged.update(patch)
+        self.supabase.table("agent_runs").update({"metadata": merged}).eq("id", run_id).execute()
+        return merged
+
     destination = result_payload.get("destination", "")
     budget = result_payload.get("budget_usd", 0)
     days = result_payload.get("days", 0)
@@ -95,6 +103,14 @@ Return only valid JSON, no explanation."""
         }
     except Exception:
         return {}
+
+    def merge_run_metadata(self, *, run_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        """Read-modify-write merge patch into agent_runs.metadata, preserving existing keys."""
+        existing = self.get_run_metadata(run_id=run_id)
+        merged = dict(existing)
+        merged.update(patch)
+        self.supabase.table("agent_runs").update({"metadata": merged}).eq("id", run_id).execute()
+        return merged
 
 
 def _generate_embedding(text: str) -> list[float] | None:
@@ -201,7 +217,23 @@ class MemoryStore(MemoryModule):
                 return dict(run_data.data["metadata"])
         except Exception:
             return {}
+
+    def merge_run_metadata(self, *, run_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        """Read-modify-write merge patch into agent_runs.metadata, preserving existing keys."""
+        existing = self.get_run_metadata(run_id=run_id)
+        merged = dict(existing)
+        merged.update(patch)
+        self.supabase.table("agent_runs").update({"metadata": merged}).eq("id", run_id).execute()
+        return merged
         return {}
+
+    def merge_run_metadata(self, *, run_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        """Read-modify-write merge patch into agent_runs.metadata, preserving existing keys."""
+        existing = self.get_run_metadata(run_id=run_id)
+        merged = dict(existing)
+        merged.update(patch)
+        self.supabase.table("agent_runs").update({"metadata": merged}).eq("id", run_id).execute()
+        return merged
 
     def set_run_status(self, *, run_id: str, status: str) -> None:
         """Update agent_runs.status (queued/running/completed/failed)."""
@@ -788,6 +820,14 @@ class MemoryStore(MemoryModule):
             }
         except Exception:
             return {}
+
+    def merge_run_metadata(self, *, run_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        """Read-modify-write merge patch into agent_runs.metadata, preserving existing keys."""
+        existing = self.get_run_metadata(run_id=run_id)
+        merged = dict(existing)
+        merged.update(patch)
+        self.supabase.table("agent_runs").update({"metadata": merged}).eq("id", run_id).execute()
+        return merged
 
     def get_relevant_memories(self, *, user_id: str, query_text: str, limit: int = 5) -> list[dict]:
         """Fetch past relevant memories based on similarity to query text."""

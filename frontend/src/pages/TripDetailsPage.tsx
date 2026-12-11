@@ -17,7 +17,10 @@ import {
   isBackendUnreachableError,
   markCrossSellPrompted,
   normalizeBookingMode,
+  refreshItineraryOptions,
+  selectItineraryOption,
   type BookingMode,
+  type ItineraryOption,
   type RunOffersData,
 } from '../lib/api'
 import { detectCurrentCityLabel } from '../lib/nearestCity'
@@ -105,6 +108,9 @@ export default function TripDetailsPage() {
   const [isCreatingOriginRun, setIsCreatingOriginRun] = useState(false)
   const [isLocatingOrigin, setIsLocatingOrigin] = useState(false)
   const [addOriginError, setAddOriginError] = useState<string | null>(null)
+  const [isSelectingItinerary, setIsSelectingItinerary] = useState(false)
+  const [isRefreshingItinerary, setIsRefreshingItinerary] = useState(false)
+  const [itineraryActionError, setItineraryActionError] = useState<string | null>(null)
 
   const channelRef = useRef<RealtimeChannel | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -359,6 +365,28 @@ export default function TripDetailsPage() {
   const rawStepParam = searchParams.get('step')
   const urlFlightParam = asNonEmptyString(searchParams.get('flight'))
   const urlHotelParam = asNonEmptyString(searchParams.get('hotel'))
+  const urlItinParam = asNonEmptyString(searchParams.get('itin'))
+
+  const rawMetadataOptions = run?.metadata?.itinerary_options
+  const itineraryOptions: ItineraryOption[] = Array.isArray(rawMetadataOptions)
+    ? (rawMetadataOptions.filter(
+        (opt): opt is ItineraryOption =>
+          Boolean(opt && typeof opt === 'object' && typeof (opt as ItineraryOption).id === 'string'),
+      ))
+    : []
+  const metadataSelectedItinId = asNonEmptyString(run?.metadata?.selected_itinerary_id)
+  const itineraryRefreshCount =
+    typeof run?.metadata?.itinerary_refresh_count === 'number' && Number.isFinite(run.metadata.itinerary_refresh_count)
+      ? Math.max(0, Math.floor(run.metadata.itinerary_refresh_count))
+      : 0
+  const itineraryGenError = asNonEmptyString(run?.metadata?.itinerary_generation_error)
+  const rawBookedItinerary = run?.metadata?.booked_itinerary
+  const bookedItineraryOption: ItineraryOption | null =
+    rawBookedItinerary && typeof rawBookedItinerary === 'object' && typeof (rawBookedItinerary as ItineraryOption).id === 'string'
+      ? (rawBookedItinerary as ItineraryOption)
+      : itineraryOptions.find((opt) => opt.id === metadataSelectedItinId) ?? null
+
+  const hasItineraryStep = Boolean(bookingMode === 'full' && (itineraryOptions.length > 0 || isRunInProgress))
 
   const urlMatchedFlightOffer =
     isFullStepperMode && urlFlightParam
@@ -367,6 +395,10 @@ export default function TripDetailsPage() {
   const urlMatchedHotelOffer =
     isFullStepperMode && urlHotelParam
       ? offers?.hotel_offers.find((offer) => offer.id === urlHotelParam) ?? null
+      : null
+  const urlMatchedItineraryOption =
+    isFullStepperMode && urlItinParam
+      ? itineraryOptions.find((opt) => opt.id === urlItinParam) ?? null
       : null
 
   const effectiveFlightOfferId = isFullStepperMode ? (urlMatchedFlightOffer?.id ?? null) : selectedFlightOfferId
@@ -380,19 +412,35 @@ export default function TripDetailsPage() {
   const selectedHotelOffer = isFullStepperMode
     ? urlMatchedHotelOffer
     : offers?.hotel_offers.find((offer) => offer.id === selectedHotelOfferId) ?? null
+  const selectedItineraryOption = isFullStepperMode ? urlMatchedItineraryOption : bookedItineraryOption
 
   const stepperFlightReady = Boolean(offers && offers.flight_offers.length > 0 && selectedFlightOffer)
   const stepperHotelReady = Boolean(offers && offers.hotel_offers.length > 0 && selectedHotelOffer)
-  const parsedRequestedStep: StepperStep = rawStepParam === '3' ? 3 : rawStepParam === '2' ? 2 : 1
-  const stepperActiveStep: StepperStep =
-    parsedRequestedStep === 3 && stepperFlightReady && stepperHotelReady
+  const stepperItinReady = Boolean(itineraryOptions.length > 0 && selectedItineraryOption)
+  const parsedRequestedStep: StepperStep =
+    rawStepParam === '4' && hasItineraryStep
+      ? 4
+      : rawStepParam === '3'
+        ? 3
+        : rawStepParam === '2'
+          ? 2
+          : 1
+  const stepperActiveStep: StepperStep = hasItineraryStep
+    ? parsedRequestedStep === 4 && stepperFlightReady && stepperHotelReady && stepperItinReady
+      ? 4
+      : parsedRequestedStep >= 3 && stepperFlightReady && stepperHotelReady
+        ? 3
+        : parsedRequestedStep >= 2 && stepperFlightReady
+          ? 2
+          : 1
+    : parsedRequestedStep === 3 && stepperFlightReady && stepperHotelReady
       ? 3
       : parsedRequestedStep >= 2 && stepperFlightReady
         ? 2
         : 1
 
   const updateStepperParams = useCallback(
-    (next: { step?: StepperStep; flight?: string | null; hotel?: string | null }) => {
+    (next: { step?: StepperStep; flight?: string | null; hotel?: string | null; itin?: string | null }) => {
       setSearchParams(
         (prev) => {
           const nextParams = new URLSearchParams(prev)
@@ -407,6 +455,10 @@ export default function TripDetailsPage() {
             if (next.hotel) nextParams.set('hotel', next.hotel)
             else nextParams.delete('hotel')
           }
+          if (next.itin !== undefined) {
+            if (next.itin) nextParams.set('itin', next.itin)
+            else nextParams.delete('itin')
+          }
           return nextParams
         },
         { replace: true },
@@ -420,6 +472,7 @@ export default function TripDetailsPage() {
 
     const hasFlightList = offers.flight_offers.length > 0
     const hasHotelList = offers.hotel_offers.length > 0
+    const hasItinList = itineraryOptions.length > 0
 
     const validFlight = hasFlightList
       ? offers.flight_offers.some((offer) => offer.id === urlFlightParam)
@@ -433,20 +486,58 @@ export default function TripDetailsPage() {
         : null
       : urlHotelParam
 
+    const validItin = hasItinList
+      ? urlItinParam
+        ? itineraryOptions.some((opt) => opt.id === urlItinParam)
+          ? urlItinParam
+          : null
+        : metadataSelectedItinId && itineraryOptions.some((opt) => opt.id === metadataSelectedItinId)
+          ? metadataSelectedItinId
+          : itineraryOptions[0].id
+      : urlItinParam
+
     const flightReady = hasFlightList && Boolean(validFlight)
     const hotelReady = hasHotelList && Boolean(validHotel)
-    const earliestIncomplete: StepperStep = !flightReady ? 1 : !hotelReady ? 2 : 3
+    const itinReady = !hasItineraryStep || (hasItinList && Boolean(validItin))
+
+    const earliestIncomplete: StepperStep = !flightReady
+      ? 1
+      : !hotelReady
+        ? 2
+        : hasItineraryStep && !itinReady
+          ? 3
+          : hasItineraryStep
+            ? 3
+            : 3
 
     const parsedStep: StepperStep | null =
-      rawStepParam === '1' ? 1 : rawStepParam === '2' ? 2 : rawStepParam === '3' ? 3 : null
-    const isStepReachable =
-      parsedStep === 1 || (parsedStep === 2 && flightReady) || (parsedStep === 3 && flightReady && hotelReady)
+      rawStepParam === '1'
+        ? 1
+        : rawStepParam === '2'
+          ? 2
+          : rawStepParam === '3'
+            ? 3
+            : rawStepParam === '4' && hasItineraryStep
+              ? 4
+              : null
+
+    const isStepReachable = hasItineraryStep
+      ? parsedStep === 1 ||
+        (parsedStep === 2 && flightReady) ||
+        (parsedStep === 3 && flightReady && hotelReady) ||
+        (parsedStep === 4 && flightReady && hotelReady && itinReady)
+      : parsedStep === 1 || (parsedStep === 2 && flightReady) || (parsedStep === 3 && flightReady && hotelReady)
 
     const flightWasDropped = Boolean(urlFlightParam && !validFlight)
     const hotelWasDropped = Boolean(urlHotelParam && !validHotel)
+    const itinWasDropped = Boolean(urlItinParam && !validItin)
 
     const targetStep: StepperStep =
-      parsedStep !== null && isStepReachable && !flightWasDropped && !(parsedStep === 3 && hotelWasDropped)
+      parsedStep !== null &&
+      isStepReachable &&
+      !flightWasDropped &&
+      !(parsedStep >= 3 && hotelWasDropped) &&
+      !(parsedStep === 4 && itinWasDropped)
         ? parsedStep
         : earliestIncomplete
 
@@ -456,19 +547,25 @@ export default function TripDetailsPage() {
     else nextParams.delete('flight')
     if (validHotel) nextParams.set('hotel', validHotel)
     else nextParams.delete('hotel')
+    if (hasItineraryStep && validItin) nextParams.set('itin', validItin)
+    else if (hasItinList && !validItin) nextParams.delete('itin')
 
     if (nextParams.toString() !== searchParams.toString()) {
       setSearchParams(nextParams, { replace: true })
     }
   }, [
+    hasItineraryStep,
     isFullStepperMode,
     isRunInProgress,
+    itineraryOptions,
+    metadataSelectedItinId,
     offers,
     rawStepParam,
     searchParams,
     setSearchParams,
     urlFlightParam,
     urlHotelParam,
+    urlItinParam,
   ])
 
   const profilingEvent = [...events].reverse().find((ev) => ev.event_type === 'profiling_complete' && ev.payload)
@@ -680,6 +777,11 @@ export default function TripDetailsPage() {
         showFlights ? effectiveFlightOfferId : null,
         showHotels ? effectiveHotelOfferId : null,
       )
+      const chosenItinOption =
+        isFullStepperMode && selectedItineraryOption
+          ? selectedItineraryOption
+          : itineraryOptions.find((o) => o.id === metadataSelectedItinId) ?? itineraryOptions[0] ?? null
+
       setRun((prev) =>
         prev
           ? {
@@ -688,6 +790,13 @@ export default function TripDetailsPage() {
               booked_at: result.booked_at ?? prev.booked_at,
               selected_flight_offer_id: result.flight_offer_id,
               selected_hotel_offer_id: result.hotel_offer_id,
+              metadata: chosenItinOption
+                ? {
+                    ...(prev.metadata ?? {}),
+                    selected_itinerary_id: chosenItinOption.id,
+                    booked_itinerary: chosenItinOption,
+                  }
+                : prev.metadata,
             }
           : prev,
       )
@@ -711,6 +820,7 @@ export default function TripDetailsPage() {
             next.delete('step')
             next.delete('flight')
             next.delete('hotel')
+            next.delete('itin')
             return next
           },
           { replace: true },
@@ -732,6 +842,59 @@ export default function TripDetailsPage() {
       setIsBooking(false)
     }
   }
+
+  const handleSelectItinerary = useCallback(
+    async (optionId: string) => {
+      if (!run || isSelectingItinerary || isRefreshingItinerary || isBackendOffline) return
+      setIsSelectingItinerary(true)
+      setItineraryActionError(null)
+      try {
+        const res = await selectItineraryOption(runId, optionId)
+        setRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                metadata: { ...(prev.metadata ?? {}), selected_itinerary_id: res.selected_itinerary_id },
+              }
+            : prev,
+        )
+        updateStepperParams({ itin: res.selected_itinerary_id })
+      } catch (err) {
+        setItineraryActionError(formatErrorMessage(err))
+      } finally {
+        setIsSelectingItinerary(false)
+      }
+    },
+    [isBackendOffline, isRefreshingItinerary, isSelectingItinerary, run, runId, updateStepperParams],
+  )
+
+  const handleRefreshItinerary = useCallback(async () => {
+    if (!run || isSelectingItinerary || isRefreshingItinerary || isBackendOffline) return
+    setIsRefreshingItinerary(true)
+    setItineraryActionError(null)
+    try {
+      const res = await refreshItineraryOptions(runId)
+      setRun((prev) =>
+        prev
+          ? {
+              ...prev,
+              metadata: {
+                ...(prev.metadata ?? {}),
+                itinerary_options: res.itinerary_options,
+                selected_itinerary_id: res.selected_itinerary_id,
+                itinerary_refresh_count: res.refresh_count,
+                itinerary_generation_error: null,
+              },
+            }
+          : prev,
+      )
+      updateStepperParams({ itin: res.selected_itinerary_id })
+    } catch (err) {
+      setItineraryActionError(formatErrorMessage(err))
+    } finally {
+      setIsRefreshingItinerary(false)
+    }
+  }, [isBackendOffline, isRefreshingItinerary, isSelectingItinerary, run, runId, updateStepperParams])
 
   const handleDismissCrossSell = useCallback(async () => {
     if (!run || isCrossSellBusy) return
@@ -1228,9 +1391,17 @@ export default function TripDetailsPage() {
         {isFullStepperMode ? (
           <FullTripStepper
             activeStep={stepperActiveStep}
+            hasItineraryStep={hasItineraryStep}
             offers={offers}
             selectedFlightOffer={selectedFlightOffer}
             selectedHotelOffer={selectedHotelOffer}
+            itineraryOptions={itineraryOptions}
+            selectedItineraryOption={selectedItineraryOption}
+            itineraryRefreshCount={itineraryRefreshCount}
+            maxItineraryRefreshes={5}
+            isSelectingItinerary={isSelectingItinerary}
+            isRefreshingItinerary={isRefreshingItinerary}
+            itineraryError={itineraryActionError ?? itineraryGenError}
             isRunInProgress={isRunInProgress}
             isBooking={isBooking}
             isBackendOffline={isBackendOffline}
@@ -1241,6 +1412,12 @@ export default function TripDetailsPage() {
             itinerary={itinerarySummary}
             renderFlightCard={renderFlightCard}
             renderHotelCard={renderHotelCard}
+            onSelectItinerary={(optionId) => {
+              void handleSelectItinerary(optionId)
+            }}
+            onRefreshItinerary={() => {
+              void handleRefreshItinerary()
+            }}
             onStepChange={(nextStep) => {
               setBookingError(null)
               updateStepperParams({ step: nextStep })
@@ -1345,6 +1522,39 @@ export default function TripDetailsPage() {
                         Stay options are still being prepared for this trip.
                       </div>
                     )}
+                  </div>
+                ) : null}
+
+                {isBooked && bookedItineraryOption ? (
+                  <div className="grid gap-3 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                        Chosen itinerary
+                      </span>
+                      <span className="rounded-full border border-blue-300/60 bg-blue-50 px-2 py-0.5 font-mono text-[11px] text-blue-700 dark:border-blue-500/40 dark:bg-blue-950/50 dark:text-blue-300">
+                        {bookedItineraryOption.pace}
+                      </span>
+                      <span className="rounded-full border border-emerald-300/60 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-300">
+                        {bookedItineraryOption.theme}
+                      </span>
+                    </div>
+                    <div className="text-sm font-bold text-[color:var(--page-text)]">{bookedItineraryOption.title}</div>
+                    <p className="text-xs text-[color:var(--body-muted)]">{bookedItineraryOption.summary}</p>
+                    <div className="grid gap-2">
+                      {bookedItineraryOption.days.map((day) => (
+                        <div
+                          key={day.day}
+                          className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface)] px-3 py-2 text-xs"
+                        >
+                          <div className="font-semibold text-[color:var(--page-text)]">
+                            Day {day.day} — {day.theme}
+                          </div>
+                          <div className="mt-1 text-[color:var(--body-muted)]">
+                            Morning: {day.morning} · Afternoon: {day.afternoon} · Evening: {day.evening}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ) : null}
 

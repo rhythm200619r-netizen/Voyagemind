@@ -1,15 +1,23 @@
 import type { ReactNode } from 'react'
 
 import type { ItineraryItem } from '../lib/agentEvents'
-import type { FlightOfferRow, HotelOfferRow, RunOffersData } from '../lib/api'
+import type { FlightOfferRow, HotelOfferRow, ItineraryOption, RunOffersData } from '../lib/api'
 
-export type StepperStep = 1 | 2 | 3
+export type StepperStep = 1 | 2 | 3 | 4
 
 type FullTripStepperProps = {
   activeStep: StepperStep
+  hasItineraryStep: boolean
   offers: RunOffersData | null
   selectedFlightOffer: FlightOfferRow | null
   selectedHotelOffer: HotelOfferRow | null
+  itineraryOptions: ItineraryOption[]
+  selectedItineraryOption: ItineraryOption | null
+  itineraryRefreshCount: number
+  maxItineraryRefreshes?: number
+  isSelectingItinerary?: boolean
+  isRefreshingItinerary?: boolean
+  itineraryError?: string | null
   isRunInProgress: boolean
   isBooking: boolean
   isBackendOffline?: boolean
@@ -20,6 +28,8 @@ type FullTripStepperProps = {
   itinerary: ItineraryItem[] | null
   renderFlightCard: (offer: FlightOfferRow) => ReactNode
   renderHotelCard: (offer: HotelOfferRow) => ReactNode
+  onSelectItinerary: (optionId: string) => void
+  onRefreshItinerary: () => void
   onStepChange: (step: StepperStep) => void
   onConfirmBooking: () => void
 }
@@ -49,17 +59,19 @@ function formatUsd(amount: number): string {
     : `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
-const STEPS: Array<{ step: StepperStep; label: string }> = [
-  { step: 1, label: 'Choose flight' },
-  { step: 2, label: 'Choose stay' },
-  { step: 3, label: 'Review & confirm' },
-]
-
 export default function FullTripStepper({
   activeStep,
+  hasItineraryStep,
   offers,
   selectedFlightOffer,
   selectedHotelOffer,
+  itineraryOptions,
+  selectedItineraryOption,
+  itineraryRefreshCount,
+  maxItineraryRefreshes = 5,
+  isSelectingItinerary = false,
+  isRefreshingItinerary = false,
+  itineraryError = null,
   isRunInProgress,
   isBooking,
   isBackendOffline = false,
@@ -70,6 +82,8 @@ export default function FullTripStepper({
   itinerary,
   renderFlightCard,
   renderHotelCard,
+  onSelectItinerary,
+  onRefreshItinerary,
   onStepChange,
   onConfirmBooking,
 }: FullTripStepperProps) {
@@ -84,19 +98,39 @@ export default function FullTripStepper({
 
   const hasFlightOffers = Boolean(offers && offers.flight_offers.length > 0)
   const hasHotelOffers = Boolean(offers && offers.hotel_offers.length > 0)
+  const hasItineraryOptions = itineraryOptions.length > 0
+  const isItineraryBusy = isSelectingItinerary || isRefreshingItinerary
+  const remainingRefreshes = Math.max(0, maxItineraryRefreshes - itineraryRefreshCount)
+  const isRefreshCapped = remainingRefreshes <= 0
+
+  const reviewStep: StepperStep = hasItineraryStep ? 4 : 3
+  const steps: Array<{ step: StepperStep; label: string }> = hasItineraryStep
+    ? [
+        { step: 1, label: 'Choose flight' },
+        { step: 2, label: 'Choose stay' },
+        { step: 3, label: 'Choose itinerary' },
+        { step: 4, label: 'Review & confirm' },
+      ]
+    : [
+        { step: 1, label: 'Choose flight' },
+        { step: 2, label: 'Choose stay' },
+        { step: 3, label: 'Review & confirm' },
+      ]
 
   return (
     <div className="grid gap-5">
       <nav aria-label="Booking steps">
-        <ol className="grid gap-2.5 sm:grid-cols-3">
-          {STEPS.map((item) => {
+        <ol className={`grid gap-2.5 ${hasItineraryStep ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
+          {steps.map((item) => {
             const isActive = activeStep === item.step
             const isCompleted =
               item.step === 1
                 ? Boolean(selectedFlightOffer)
                 : item.step === 2
                   ? Boolean(selectedHotelOffer)
-                  : false
+                  : item.step === 3 && hasItineraryStep
+                    ? Boolean(selectedItineraryOption)
+                    : false
             const isClickable = isCompleted && !isActive
 
             return (
@@ -231,19 +265,193 @@ export default function FullTripStepper({
               onClick={() => onStepChange(3)}
               className="vm-primary-button shrink-0 px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Next: review & confirm
+              {hasItineraryStep ? 'Next: choose itinerary' : 'Next: review & confirm'}
             </button>
           </div>
         </div>
       ) : null}
 
-      {activeStep === 3 ? (
+      {hasItineraryStep && activeStep === 3 ? (
+        <div className="grid gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
+                Step 3 · Choose itinerary
+              </div>
+              <div className="mt-0.5 text-xs text-[color:var(--body-muted)]">
+                Compare pace and themes, or refresh for a different set.
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="font-mono text-xs text-[color:var(--body-muted)]">
+                {remainingRefreshes} of {maxItineraryRefreshes} refreshes left
+              </span>
+              <button
+                type="button"
+                onClick={onRefreshItinerary}
+                disabled={isItineraryBusy || isBackendOffline || isRefreshCapped || isRunInProgress}
+                title={isBackendOffline ? offlineTooltip : undefined}
+                className="rounded-xl border border-blue-300 bg-blue-50/70 px-3.5 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-900/50"
+              >
+                {isRefreshingItinerary ? 'Refreshing options…' : 'Show me different options'}
+              </button>
+            </div>
+          </div>
+
+          {isRefreshCapped ? (
+            <div className="rounded-2xl border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/20 dark:text-amber-200">
+              You&apos;ve reached the limit of {maxItineraryRefreshes} refreshes for this trip. Pick one of the plans below to continue.
+            </div>
+          ) : null}
+
+          {itineraryError ? (
+            <div role="alert" className="vm-alert-error flex flex-wrap items-center justify-between gap-3 p-3.5 text-sm">
+              <span>{itineraryError}</span>
+              {!isRefreshCapped && !isBackendOffline && !isRunInProgress ? (
+                <button
+                  type="button"
+                  onClick={onRefreshItinerary}
+                  disabled={isItineraryBusy}
+                  className="rounded-lg border border-rose-400/50 bg-white/80 px-3 py-1 text-xs font-semibold text-rose-700 hover:bg-white disabled:opacity-50 dark:bg-rose-950/40 dark:text-rose-200"
+                >
+                  Retry
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {isRunInProgress && !hasItineraryOptions ? (
+            <div className="grid gap-3 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-5 animate-pulse">
+              <div className="text-sm font-medium text-[color:var(--page-text)]">
+                Generating 3 tailored itinerary options for your trip…
+              </div>
+              <div className="h-24 rounded-xl bg-slate-200/70 dark:bg-slate-700/40" />
+              <div className="h-24 rounded-xl bg-slate-200/70 dark:bg-slate-700/40" />
+            </div>
+          ) : hasItineraryOptions ? (
+            <div className="grid gap-3 md:grid-cols-3">
+              {itineraryOptions.map((option) => {
+                const isSelected = selectedItineraryOption?.id === option.id
+                return (
+                  <article
+                    key={option.id}
+                    className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 transition ${
+                      isSelected
+                        ? 'border-blue-600 bg-blue-50/70 shadow-sm dark:border-blue-400 dark:bg-blue-500/15'
+                        : 'border-[var(--surface-border)] bg-[var(--surface-soft)]'
+                    }`}
+                  >
+                    <div className="grid gap-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full border border-blue-300/60 bg-blue-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700 dark:border-blue-500/40 dark:bg-blue-950/50 dark:text-blue-300">
+                          {option.pace}
+                        </span>
+                        <span className="rounded-full border border-emerald-300/60 bg-emerald-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-300">
+                          {option.theme}
+                        </span>
+                      </div>
+
+                      <h3 className="text-sm font-bold text-[color:var(--page-text)]">{option.title}</h3>
+                      <p className="text-xs leading-relaxed text-[color:var(--body-muted)]">{option.summary}</p>
+
+                      <div className="font-mono text-xs font-semibold text-[color:var(--page-text)]">
+                        Est. daily cost: ~{formatUsd(option.estimated_daily_cost)} / day
+                      </div>
+
+                      {option.highlights.length > 0 ? (
+                        <ul className="grid gap-1 text-xs text-[color:var(--body-muted)]">
+                          {option.highlights.map((item, idx) => (
+                            <li key={idx} className="flex items-start gap-1.5">
+                              <span className="text-blue-500">•</span>
+                              <span>{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+
+                      <details className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface)] p-2.5 text-xs">
+                        <summary className="cursor-pointer font-semibold text-blue-600 dark:text-blue-400">
+                          View day-by-day ({option.days.length} {option.days.length === 1 ? 'day' : 'days'})
+                        </summary>
+                        <div className="mt-2.5 grid gap-2.5">
+                          {option.days.map((day) => (
+                            <div key={day.day} className="border-t border-[var(--surface-border)] pt-2 first:border-t-0 first:pt-0">
+                              <div className="font-semibold text-[color:var(--page-text)]">
+                                Day {day.day} — {day.theme}
+                              </div>
+                              <div className="mt-1 grid gap-1 text-[color:var(--body-muted)]">
+                                <div><strong className="text-[color:var(--page-text)]">Morning:</strong> {day.morning}</div>
+                                <div><strong className="text-[color:var(--page-text)]">Afternoon:</strong> {day.afternoon}</div>
+                                <div><strong className="text-[color:var(--page-text)]">Evening:</strong> {day.evening}</div>
+                                {day.food_recommendations.length > 0 ? (
+                                  <div><strong className="text-[color:var(--page-text)]">Food:</strong> {day.food_recommendations.join(', ')}</div>
+                                ) : null}
+                                <div><strong className="text-[color:var(--page-text)]">Tips:</strong> {day.practical_tips}</div>
+                                <div className="font-mono text-[11px]">Daily budget: {formatUsd(day.daily_budget)}</div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isItineraryBusy || isBackendOffline}
+                      onClick={() => onSelectItinerary(option.id)}
+                      className={`mt-1 w-full rounded-xl px-4 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                        isSelected
+                          ? 'bg-blue-600 text-white dark:bg-blue-500'
+                          : 'border border-[var(--surface-border)] bg-[var(--surface)] text-[color:var(--page-text)] hover:border-blue-400/60'
+                      }`}
+                    >
+                      {isSelected ? 'Selected' : 'Select this plan'}
+                    </button>
+                  </article>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-[var(--surface-border)] p-4 text-sm text-[color:var(--body-muted)]">
+              Itinerary options could not be loaded for this trip. Try refreshing above.
+            </div>
+          )}
+
+          <p className="text-xs text-[color:var(--body-muted)]">
+            AI-generated suggestions. Check opening hours and bookings before you go.
+          </p>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4">
+            <button
+              type="button"
+              disabled={isItineraryBusy}
+              onClick={() => onStepChange(2)}
+              className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface)] px-4 py-2.5 text-sm font-semibold text-[color:var(--page-text)] transition hover:border-blue-400/50 disabled:opacity-60"
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              disabled={!selectedItineraryOption || !hasItineraryOptions || isItineraryBusy}
+              onClick={() => onStepChange(4)}
+              className="vm-primary-button shrink-0 px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              Next: review &amp; confirm
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {activeStep === reviewStep ? (
         <div className="grid gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
-              Step 3 · Review & confirm
+              Step {reviewStep} · Review &amp; confirm
             </div>
-            <div className="text-xs text-[color:var(--body-muted)]">Verify your flight, stay, and total before locking</div>
+            <div className="text-xs text-[color:var(--body-muted)]">
+              Verify your flight, stay, itinerary, and total before locking
+            </div>
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">
@@ -371,7 +579,48 @@ export default function FullTripStepper({
             </div>
           ) : null}
 
-          {planSummary || (itinerary && itinerary.length > 0) ? (
+          {selectedItineraryOption ? (
+            <div className="grid gap-2.5 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-blue-600 dark:text-blue-400">
+                    Chosen itinerary
+                  </span>
+                  <span className="rounded-full border border-blue-300/60 bg-blue-50 px-2 py-0.5 font-mono text-[11px] text-blue-700 dark:border-blue-500/40 dark:bg-blue-950/50 dark:text-blue-300">
+                    {selectedItineraryOption.pace}
+                  </span>
+                  <span className="rounded-full border border-emerald-300/60 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-300">
+                    {selectedItineraryOption.theme}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isBooking}
+                  onClick={() => onStepChange(3)}
+                  className="text-xs font-semibold text-blue-600 underline decoration-blue-600/30 underline-offset-4 hover:text-blue-700 disabled:opacity-60 dark:text-blue-400"
+                >
+                  Change
+                </button>
+              </div>
+              <div className="text-sm font-bold text-[color:var(--page-text)]">{selectedItineraryOption.title}</div>
+              <p className="text-xs text-[color:var(--body-muted)]">{selectedItineraryOption.summary}</p>
+              <div className="grid gap-2">
+                {selectedItineraryOption.days.map((day) => (
+                  <div
+                    key={day.day}
+                    className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface)] px-3 py-2 text-xs"
+                  >
+                    <span className="font-semibold text-[color:var(--page-text)]">
+                      Day {day.day} — {day.theme}
+                    </span>
+                    <div className="mt-1 text-[color:var(--body-muted)]">
+                      {day.morning} · {day.afternoon} · {day.evening}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : planSummary || (itinerary && itinerary.length > 0) ? (
             <div className="grid gap-2.5 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4">
               <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-blue-600 dark:text-blue-400">
                 Itinerary summary
@@ -400,7 +649,7 @@ export default function FullTripStepper({
             <button
               type="button"
               disabled={isBooking}
-              onClick={() => onStepChange(2)}
+              onClick={() => onStepChange(hasItineraryStep ? 3 : 2)}
               className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface)] px-4 py-2.5 text-sm font-semibold text-[color:var(--page-text)] transition hover:border-blue-400/50 disabled:cursor-not-allowed disabled:opacity-60"
             >
               Back

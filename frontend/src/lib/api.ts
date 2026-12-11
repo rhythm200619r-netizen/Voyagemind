@@ -478,3 +478,88 @@ export async function updateHomeCity(homeCity: string | null): Promise<{ home_ci
 
   return (await resp.json()) as { home_city: string | null }
 }
+
+export type ItineraryDayOption = {
+  day: number
+  theme: string
+  morning: string
+  afternoon: string
+  evening: string
+  food_recommendations: string[]
+  practical_tips: string
+  daily_budget: number
+}
+
+export type ItineraryOption = {
+  id: string
+  title: string
+  pace: string
+  theme: string
+  summary: string
+  highlights: string[]
+  days: ItineraryDayOption[]
+  estimated_daily_cost: number
+}
+
+export type SelectItineraryResponse = {
+  run_id: string
+  selected_itinerary_id: string
+}
+
+export type RefreshItineraryOptionsResponse = {
+  run_id: string
+  itinerary_options: ItineraryOption[]
+  selected_itinerary_id: string
+  refresh_count: number
+  max_refreshes: number
+  remaining_refreshes: number
+}
+
+export async function selectItineraryOption(
+  runId: string,
+  optionId: string,
+): Promise<SelectItineraryResponse> {
+  const token = await getAuthToken()
+  if (!token) {
+    throw new Error('Authentication required')
+  }
+
+  const resp = await fetch(`${API_URL}/runs/${encodeURIComponent(runId)}/itinerary-selection`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ option_id: optionId }),
+  })
+
+  if (!resp.ok) {
+    const text = await resp.text()
+    throw new ApiHttpError(resp.status, text)
+  }
+
+  return (await resp.json()) as SelectItineraryResponse
+}
+
+export async function refreshItineraryOptions(
+  runId: string,
+): Promise<RefreshItineraryOptionsResponse> {
+  const token = await getAuthToken()
+  if (!token) {
+    throw new Error('Authentication required')
+  }
+
+  const resp = await fetch(`${API_URL}/runs/${encodeURIComponent(runId)}/itinerary-options/refresh`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  if (!resp.ok) {
+    const text = await resp.text()
+    throw new ApiHttpError(resp.status, text)
+  }
+
+  return (await resp.json()) as RefreshItineraryOptionsResponse
+}

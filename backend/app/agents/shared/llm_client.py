@@ -51,6 +51,17 @@ async def _call_openai_compat(
                 },
                 json=payload,
             )
+            if not response.is_success and provider == "groq" and response.status_code == 400 and "json_validate_failed" in response.text:
+                retry_payload = {k: v for k, v in payload.items() if k != "response_format"}
+                retry_payload["max_tokens"] = max(int(payload.get("max_tokens", 4096)), 8192)
+                response = await client.post(
+                    f"{base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=retry_payload,
+                )
             if not response.is_success:
                 logger.error(
                     "LLM CALL FAILED | provider=%s | model=%s | status=%s | body=%s",
