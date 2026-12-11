@@ -12,6 +12,7 @@ import {
   CreateRunConflictError,
   getRun,
   getRunOffers,
+  isBackendUnreachableError,
   markCrossSellPrompted,
   normalizeBookingMode,
   type BookingMode,
@@ -37,6 +38,8 @@ type RunOffers = RunOffersData
 type InsertPayload<T> = {
   new: T
 }
+
+const OFFLINE_BANNER_TEXT = 'Live services offline — viewing saved trip. Start the backend to book.'
 
 function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null
@@ -91,6 +94,7 @@ export default function TripDetailsPage() {
   const [isCrossSellOpen, setIsCrossSellOpen] = useState(false)
   const [isCrossSellBusy, setIsCrossSellBusy] = useState(false)
   const [crossSellError, setCrossSellError] = useState<string | null>(null)
+  const [isBackendOffline, setIsBackendOffline] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const channelRef = useRef<RealtimeChannel | null>(null)
@@ -152,6 +156,7 @@ export default function TripDetailsPage() {
       setIsCrossSellOpen(false)
       setIsCrossSellBusy(false)
       setCrossSellError(null)
+      setIsBackendOffline(false)
 
       if (channelRef.current) {
         await sb.removeChannel(channelRef.current)
@@ -165,11 +170,16 @@ export default function TripDetailsPage() {
         })
       }
 
-      const fetchRunAndEvents = async (): Promise<AgentRunRow | null> => {
+      const fetchRunAndEvents = async (): Promise<{ run: AgentRunRow | null; offline: boolean }> => {
         let foundRun: AgentRunRow | null = null
+        let usedFallback = false
         try {
           foundRun = (await getRun(runId)) as AgentRunRow
-        } catch {
+        } catch (runErr) {
+          if (!isBackendUnreachableError(runErr)) {
+            throw runErr
+          }
+          usedFallback = true
           const { data: sbRun, error: sbRunErr } = await sb
             .from('agent_runs')
             .select('*')
@@ -180,14 +190,15 @@ export default function TripDetailsPage() {
           foundRun = (sbRun as AgentRunRow | null) ?? null
         }
 
-        if (cancelled) return null
+        if (cancelled) return { run: null, offline: usedFallback }
+        setIsBackendOffline(usedFallback)
         setRun(foundRun)
         setLoadState(foundRun ? 'ready' : 'not_found')
         setSelectedFlightOfferId(foundRun?.selected_flight_offer_id ?? null)
         setSelectedHotelOfferId(foundRun?.selected_hotel_offer_id ?? null)
         if (!foundRun) {
           setEvents([])
-          return null
+          return { run: null, offline: usedFallback }
         }
 
         const { data: eventRows, error: eventErr } = await sb
@@ -199,16 +210,24 @@ export default function TripDetailsPage() {
         if (eventErr) throw eventErr
 
         for (const event of (eventRows as AgentEvent[]) ?? []) upsertEvent(event)
-        return foundRun
+        return { run: foundRun, offline: usedFallback }
       }
 
-      const fetchOffers = async (resolvedRun?: AgentRunRow | null) => {
+      const fetchOffers = async (resolvedRun?: AgentRunRow | null, runOffline = false) => {
         try {
           const nextOffers = await getRunOffers(runId)
           if (cancelled) return
           setOffers(nextOffers)
           setOffersError(null)
+          if (!runOffline) setIsBackendOffline(false)
         } catch (offerErr) {
+          if (!isBackendUnreachableError(offerErr)) {
+            if (cancelled) return
+            setOffersError(offerErr instanceof Error ? offerErr.message : String(offerErr))
+            setOffers({ flight_offers: [], hotel_offers: [], booked: false })
+            return
+          }
+          setIsBackendOffline(true)
           try {
             const [flightsRes, hotelsRes] = await Promise.all([
               sb
@@ -290,14 +309,14 @@ export default function TripDetailsPage() {
           })
         })
 
-        const initialRun = await fetchRunAndEvents()
-        await fetchOffers(initialRun)
+        const initialResult = await fetchRunAndEvents()
+        await fetchOffers(initialResult.run, initialResult.offline)
 
         intervalId = window.setInterval(async () => {
           if (cancelled) return
           try {
-            const polledRun = await fetchRunAndEvents()
-            await fetchOffers(polledRun)
+            const polledResult = await fetchRunAndEvents()
+            await fetchOffers(polledResult.run, polledResult.offline)
             const latestStatus = (await sb.from('agent_runs').select('status').eq('id', runId).limit(1)).data?.[0]
               ?.status as string | undefined
             if (latestStatus && latestStatus !== 'running' && latestStatus !== 'queued') {
@@ -534,7 +553,7 @@ export default function TripDetailsPage() {
     : null
 
   async function handleBookTrip() {
-    if (!run) return
+    if (!run || isBackendOffline) return
     if (!hasRequiredSelections) {
       setBookingError(
         bookingMode === 'flights'
@@ -913,6 +932,15 @@ export default function TripDetailsPage() {
 
       {error ? <div className="vm-alert-error p-3 text-sm">{error}</div> : null}
 
+      {isBackendOffline && run ? (
+        <div
+          role="status"
+          className="rounded-2xl border border-amber-400/50 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:border-amber-400/35 dark:text-amber-200"
+        >
+          {OFFLINE_BANNER_TEXT}
+        </div>
+      ) : null}
+
       <section className="theme-surface-strong grid gap-3 rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)] transition hover:border-blue-400/40 dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
         {loadState === 'loading' && !run ? (
           <div className="grid gap-2.5 animate-pulse" aria-label="Loading trip request">
@@ -1026,6 +1054,8 @@ export default function TripDetailsPage() {
             selectedHotelOffer={selectedHotelOffer}
             isRunInProgress={isRunInProgress}
             isBooking={isBooking}
+            isBackendOffline={isBackendOffline}
+            offlineTooltip={OFFLINE_BANNER_TEXT}
             budgetDisplay={budgetDisplay}
             budgetUsd={budgetUsd}
             planSummary={planSummary}
@@ -1059,7 +1089,8 @@ export default function TripDetailsPage() {
                 <button
                   type="button"
                   onClick={handleBookTrip}
-                  disabled={isBooked || isBooking || !hasRequiredSelections}
+                  disabled={isBooked || isBooking || isBackendOffline || !hasRequiredSelections}
+                  title={isBackendOffline ? OFFLINE_BANNER_TEXT : undefined}
                   className="vm-primary-button shrink-0 px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isBooked ? 'Booked' : isBooking ? 'Booking...' : 'Confirm booking'}
@@ -1168,6 +1199,8 @@ export default function TripDetailsPage() {
           destination={crossSellDestination}
           dateSummary={crossSellDateSummary}
           isBusy={isCrossSellBusy}
+          isOffline={isBackendOffline}
+          offlineTooltip={OFFLINE_BANNER_TEXT}
           error={crossSellError}
           onAccept={handleAcceptCrossSell}
           onDismiss={handleDismissCrossSell}

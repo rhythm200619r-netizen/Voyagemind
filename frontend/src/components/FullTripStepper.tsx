@@ -12,6 +12,8 @@ type FullTripStepperProps = {
   selectedHotelOffer: HotelOfferRow | null
   isRunInProgress: boolean
   isBooking: boolean
+  isBackendOffline?: boolean
+  offlineTooltip?: string
   budgetDisplay: string | null
   budgetUsd: number | null
   planSummary: string | null
@@ -60,6 +62,8 @@ export default function FullTripStepper({
   selectedHotelOffer,
   isRunInProgress,
   isBooking,
+  isBackendOffline = false,
+  offlineTooltip,
   budgetDisplay,
   budgetUsd,
   planSummary,
@@ -403,7 +407,8 @@ export default function FullTripStepper({
             </button>
             <button
               type="button"
-              disabled={isBooking || !selectedFlightOffer || !selectedHotelOffer}
+              disabled={isBooking || isBackendOffline || !selectedFlightOffer || !selectedHotelOffer}
+              title={isBackendOffline ? offlineTooltip : undefined}
               onClick={onConfirmBooking}
               className="vm-primary-button shrink-0 px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             >

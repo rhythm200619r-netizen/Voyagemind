@@ -33,6 +33,23 @@ export type CreateRunOptions = {
   parentRunId?: string | null
 }
 
+export class ApiHttpError extends Error {
+  status: number
+
+  constructor(status: number, bodyText: string) {
+    super(`API error: ${status} ${bodyText}`)
+    this.name = 'ApiHttpError'
+    this.status = status
+  }
+}
+
+export function isBackendUnreachableError(error: unknown): boolean {
+  if (error instanceof ApiHttpError) {
+    return error.status >= 500
+  }
+  return error instanceof TypeError
+}
+
 export class CreateRunConflictError extends Error {
   linkedRunId: string
 
@@ -121,7 +138,7 @@ export async function registerNoEmail(email: string, password: string): Promise<
 
   if (!resp.ok) {
     const text = await resp.text()
-    throw new Error(`API error: ${resp.status} ${text}`)
+    throw new ApiHttpError(resp.status, text)
   }
 
   return (await resp.json()) as { user_id: string }
@@ -151,7 +168,7 @@ export async function getRun(runId: string): Promise<{
 
   if (!resp.ok) {
     const text = await resp.text()
-    throw new Error(`API error: ${resp.status} ${text}`)
+    throw new ApiHttpError(resp.status, text)
   }
 
   return (await resp.json()) as {
@@ -228,7 +245,7 @@ export async function getRunOffers(runId: string): Promise<RunOffersData> {
 
   if (!resp.ok) {
     const text = await resp.text()
-    throw new Error(`API error: ${resp.status} ${text}`)
+    throw new ApiHttpError(resp.status, text)
   }
 
   return (await resp.json()) as {
@@ -305,7 +322,7 @@ export async function bookRun(
 
   if (!resp.ok) {
     const text = await resp.text()
-    throw new Error(`API error: ${resp.status} ${text}`)
+    throw new ApiHttpError(resp.status, text)
   }
 
   return (await resp.json()) as {
@@ -335,7 +352,7 @@ export async function markCrossSellPrompted(runId: string): Promise<{
 
   if (!resp.ok) {
     const text = await resp.text()
-    throw new Error(`API error: ${resp.status} ${text}`)
+    throw new ApiHttpError(resp.status, text)
   }
 
   return (await resp.json()) as {

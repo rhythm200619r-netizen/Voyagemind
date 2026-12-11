@@ -6,6 +6,8 @@ type CrossSellModalProps = {
   destination: string | null
   dateSummary?: string | null
   isBusy?: boolean
+  isOffline?: boolean
+  offlineTooltip?: string
   error?: string | null
   onAccept: () => void
   onDismiss: () => void
@@ -32,6 +34,8 @@ export default function CrossSellModal({
   destination,
   dateSummary,
   isBusy = false,
+  isOffline = false,
+  offlineTooltip,
   error,
   onAccept,
   onDismiss,
@@ -139,7 +143,8 @@ export default function CrossSellModal({
         <div className="mt-5 flex flex-wrap items-center justify-end gap-3">
           <button
             type="button"
-            disabled={isBusy}
+            disabled={isBusy || isOffline}
+            title={isOffline ? offlineTooltip : undefined}
             onClick={onDismiss}
             className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-soft)] px-4 py-2.5 text-sm font-semibold text-[color:var(--page-text)] transition hover:border-blue-400/50 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -148,7 +153,8 @@ export default function CrossSellModal({
           <button
             ref={acceptBtnRef}
             type="button"
-            disabled={isBusy}
+            disabled={isBusy || isOffline}
+            title={isOffline ? offlineTooltip : undefined}
             onClick={onAccept}
             className="vm-primary-button px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
           >
