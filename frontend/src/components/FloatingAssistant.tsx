@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   FloatingFocusManager,
@@ -17,7 +17,15 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Compass, X } from 'lucide-react'
 
 import { useAuth } from '../auth/AuthContext'
-import { createRun } from '../lib/api'
+import {
+  createRun,
+  getUserPreferences,
+  getUtcTodayIso,
+  previewRun,
+  updateHomeCity,
+  type RunPreviewResponse,
+} from '../lib/api'
+import { detectCurrentCityLabel } from '../lib/nearestCity'
 
 export default function FloatingAssistant() {
   const navigate = useNavigate()
@@ -27,19 +35,97 @@ export default function FloatingAssistant() {
   const [prompt, setPrompt] = useState('')
   const [budget, setBudget] = useState('')
   const [fromCity, setFromCity] = useState('')
+  const [hasEditedFrom, setHasEditedFrom] = useState(false)
+  const [homeCity, setHomeCity] = useState<string | null>(null)
+  const [saveAsHomeCity, setSaveAsHomeCity] = useState(false)
+  const [isLocating, setIsLocating] = useState(false)
+  const [locationError, setLocationError] = useState<string | null>(null)
+  const [preview, setPreview] = useState<RunPreviewResponse | null>(null)
   const [toCity, setToCity] = useState('')
   const [departDate, setDepartDate] = useState('')
   const [returnDate, setReturnDate] = useState('')
   const [promptFocused, setPromptFocused] = useState(false)
   const [budgetFocused, setBudgetFocused] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const minDate = getUtcTodayIso()
+
+  useEffect(() => {
+    if (!isOpen || !user) return
+    let active = true
+    void getUserPreferences()
+      .then((res) => {
+        if (!active) return
+        const fetched = res.home_city?.trim() || null
+        setHomeCity(fetched)
+        if (fetched && !hasEditedFrom) {
+          setFromCity((prev) => (prev.trim() ? prev : fetched))
+        }
+      })
+      .catch(() => {
+        // Ignore offline errors.
+      })
+    return () => {
+      active = false
+    }
+  }, [isOpen, user, hasEditedFrom])
+
+  useEffect(() => {
+    const trimmed = prompt.trim()
+    if (!isOpen || !user || !trimmed) {
+      setPreview(null)
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void previewRun({
+        prompt: trimmed,
+        mode: 'full',
+        departDate: departDate || null,
+        returnDate: returnDate || null,
+      })
+        .then((res) => {
+          if (!cancelled) setPreview(res)
+        })
+        .catch(() => {
+          // Ignore preview errors when offline.
+        })
+    }, 250)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [isOpen, user, prompt, departDate, returnDate])
+
+  const effectiveOrigin = fromCity.trim() || preview?.origin?.trim() || ''
+  const effectiveDestination = toCity.trim() || preview?.destination?.trim() || ''
+  const effectiveDepart = departDate || preview?.dates?.depart || ''
+  const effectiveReturn = returnDate || preview?.dates?.return || ''
+  const hasFreeTextDestination = Boolean(prompt.trim() && preview?.destination)
 
   const missingFields: string[] = []
-  if (!fromCity.trim()) missingFields.push('departure')
-  if (!toCity.trim()) missingFields.push('destination')
-  if (!departDate) missingFields.push('depart date')
-  if (!returnDate) missingFields.push('return date')
-  if (departDate && returnDate && returnDate < departDate) missingFields.push('valid date range')
+  if (!effectiveOrigin) missingFields.push('departure')
+  if (!effectiveDestination) missingFields.push('destination')
+  if (!effectiveDepart) missingFields.push('depart date')
+  if (!hasFreeTextDestination && !effectiveReturn) missingFields.push('return date')
+  if (effectiveDepart && effectiveReturn && effectiveReturn < effectiveDepart) {
+    missingFields.push('valid date range')
+  }
+
+  async function handleDetectLocation() {
+    setIsLocating(true)
+    setLocationError(null)
+    try {
+      const label = await detectCurrentCityLabel()
+      setHasEditedFrom(true)
+      setFromCity(label)
+    } catch (err) {
+      setLocationError(
+        err instanceof Error ? err.message : 'Unable to detect your location. Enter departure manually.',
+      )
+    } finally {
+      setIsLocating(false)
+    }
+  }
 
   const { refs, floatingStyles, context } = useFloating({
     open: isOpen,
@@ -66,24 +152,42 @@ export default function FloatingAssistant() {
     setError(null)
 
     try {
-      const parts: string[] = []
-      parts.push('Plan a trip')
-      parts.push(`from ${fromCity.trim()}`)
-      parts.push(`to ${toCity.trim()}`)
-      parts.push(`depart ${departDate}`)
-      parts.push(`return ${returnDate}`)
-
       const numericBudget = budget.trim()
-      if (numericBudget) parts.push(`under $${numericBudget}`)
-
       const extra = prompt.trim()
-      if (extra) parts.push(extra)
+      const useFreeTextBase = hasFreeTextDestination && !toCity.trim()
 
-      const data = await createRun(parts.join(' '), null, null, 'full')
+      let finalPrompt = ''
+      if (useFreeTextBase) {
+        const freeParts = [extra]
+        if (numericBudget) freeParts.push(`under $${numericBudget}`)
+        finalPrompt = freeParts.join(' ')
+      } else {
+        const parts: string[] = ['Plan a trip']
+        if (effectiveOrigin) parts.push(`from ${effectiveOrigin}`)
+        if (effectiveDestination) parts.push(`to ${effectiveDestination}`)
+        if (effectiveDepart) parts.push(`depart ${effectiveDepart}`)
+        if (effectiveReturn) parts.push(`return ${effectiveReturn}`)
+        if (numericBudget) parts.push(`under $${numericBudget}`)
+        if (extra) parts.push(extra)
+        finalPrompt = parts.join(' ')
+      }
+
+      if (saveAsHomeCity && fromCity.trim()) {
+        await updateHomeCity(fromCity.trim())
+        setHomeCity(fromCity.trim())
+      }
+
+      const data = await createRun(finalPrompt, null, null, 'full', {
+        origin: fromCity.trim() || preview?.origin || undefined,
+        departDate: departDate || undefined,
+        returnDate: returnDate || undefined,
+      })
       setIsOpen(false)
       setPrompt('')
       setBudget('')
       setFromCity('')
+      setHasEditedFrom(false)
+      setSaveAsHomeCity(false)
       setToCity('')
       setDepartDate('')
       setReturnDate('')
@@ -143,11 +247,30 @@ export default function FloatingAssistant() {
                   <div className="space-y-4">
                     <div className="grid grid-cols-2 gap-3">
                       <label className="grid gap-1">
-                        <span className="text-xs font-semibold text-[color:var(--body-muted)]">Departure</span>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-semibold text-[color:var(--body-muted)]">
+                            {prompt.trim() && preview?.missing_fields.includes('origin') && !fromCity.trim()
+                              ? 'Flying from?'
+                              : 'Departure'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleDetectLocation()}
+                            disabled={isLocating}
+                            className="text-[11px] font-semibold text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-400"
+                          >
+                            {isLocating ? 'Locating…' : 'Use location'}
+                          </button>
+                        </div>
                         <input
                           value={fromCity}
-                          onChange={(e) => setFromCity(e.target.value)}
+                          onChange={(e) => {
+                            setHasEditedFrom(true)
+                            setLocationError(null)
+                            setFromCity(e.target.value)
+                          }}
                           placeholder="City / Airport"
+                          maxLength={80}
                           className="vm-field px-3.5 py-2.5 text-sm"
                         />
                       </label>
@@ -157,7 +280,7 @@ export default function FloatingAssistant() {
                         <input
                           value={toCity}
                           onChange={(e) => setToCity(e.target.value)}
-                          placeholder="City / Airport"
+                          placeholder={preview?.destination ? preview.destination : 'City / Airport'}
                           className="vm-field px-3.5 py-2.5 text-sm"
                         />
                       </label>
@@ -166,6 +289,7 @@ export default function FloatingAssistant() {
                         <span className="text-xs font-semibold text-[color:var(--body-muted)]">Depart</span>
                         <input
                           type="date"
+                          min={minDate}
                           value={departDate}
                           onChange={(e) => setDepartDate(e.target.value)}
                           className="vm-field px-3 py-2.5 text-sm"
@@ -176,13 +300,31 @@ export default function FloatingAssistant() {
                         <span className="text-xs font-semibold text-[color:var(--body-muted)]">Return</span>
                         <input
                           type="date"
-                          min={departDate || undefined}
+                          min={departDate || minDate}
                           value={returnDate}
                           onChange={(e) => setReturnDate(e.target.value)}
                           className="vm-field px-3 py-2.5 text-sm"
                         />
                       </label>
                     </div>
+
+                    {locationError ? (
+                      <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                        {locationError}
+                      </p>
+                    ) : null}
+
+                    {user && fromCity.trim().length >= 2 && fromCity.trim().toLowerCase() !== (homeCity ?? '').trim().toLowerCase() ? (
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[color:var(--body-muted)]">
+                        <input
+                          type="checkbox"
+                          checked={saveAsHomeCity}
+                          onChange={(e) => setSaveAsHomeCity(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span>Save &ldquo;{fromCity.trim()}&rdquo; as my home city</span>
+                      </label>
+                    ) : null}
 
                     <div className="relative">
                       <textarea

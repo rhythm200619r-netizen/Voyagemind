@@ -14,7 +14,7 @@ from app.utils.budget_parser import (
     normalize_budget_to_usd,
     parse_budget_from_prompt,
 )
-from app.utils.prompt_parser import compute_days_from_dates, parse_prompt_fields
+from app.utils.prompt_parser import compute_days_from_dates, parse_prompt_fields, safe_origin_or_none
 
 logger = logging.getLogger(__name__)
 
@@ -101,10 +101,19 @@ class PromptProfiler(ProfilingModule):
             )
             parsed_json = {}
 
+        structured_origin = safe_origin_or_none(run.metadata.get("origin"))
+        structured_dates: dict[str, str] = {}
+        raw_s_depart = run.metadata.get("depart_date")
+        raw_s_return = run.metadata.get("return_date")
+        if isinstance(raw_s_depart, str) and raw_s_depart.strip():
+            structured_dates["depart"] = raw_s_depart.strip()
+        if isinstance(raw_s_return, str) and raw_s_return.strip():
+            structured_dates["return"] = raw_s_return.strip()
+
         llm_origin = parsed_json.get("origin") if isinstance(parsed_json.get("origin"), str) and parsed_json.get("origin").strip() else None
         llm_destination = parsed_json.get("destination") if isinstance(parsed_json.get("destination"), str) and parsed_json.get("destination").strip() else None
 
-        origin = parsed_prompt.origin or llm_origin
+        origin = structured_origin or parsed_prompt.origin or safe_origin_or_none(llm_origin)
         destination = parsed_prompt.destination or llm_destination
 
         llm_dates: dict[str, str] = {}
@@ -117,8 +126,8 @@ class PromptProfiler(ProfilingModule):
             if isinstance(return_date, str) and return_date:
                 llm_dates["return"] = return_date
 
-        # Deterministic dates always win over LLM guesses.
-        dates = {**llm_dates, **parsed_prompt.dates}
+        # Structured inputs > deterministic parser > LLM guesses.
+        dates = {**llm_dates, **parsed_prompt.dates, **structured_dates}
 
         computed_days = compute_days_from_dates(dates.get("depart"), dates.get("return"))
         llm_days = parsed_json.get("days")

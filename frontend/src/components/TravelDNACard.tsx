@@ -114,7 +114,7 @@ export default function TravelDNACard() {
   const tags: Array<{ label: string; emoji: string }> = []
 
   for (const [prefKey, prefValue] of Object.entries(data.preferences)) {
-    if (!prefValue) continue
+    if (!prefValue || prefKey === 'home_city') continue
 
     if (prefKey === 'interests') {
       const interestList = (prefValue as string).split(',').map((i) => i.trim())

@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import { useAuth } from '../auth/AuthContext'
 import SearchCard from '../components/SearchCard'
-import { createRun, CreateRunConflictError, type SearchPrefill } from '../lib/api'
+import { createRun, CreateRunConflictError, getUserPreferences, type SearchPrefill } from '../lib/api'
 import { supabase, supabaseConfigError } from '../supabase'
 
 export default function FlightsPage() {
@@ -12,10 +12,34 @@ export default function FlightsPage() {
   const { user } = useAuth()
   const [isStarting, setIsStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [homeCity, setHomeCity] = useState<string | null>(null)
 
   const prefill = (location.state as SearchPrefill | null) ?? undefined
   const parentRunId =
     typeof prefill?.parentRunId === 'string' && prefill.parentRunId.trim() ? prefill.parentRunId.trim() : null
+
+  useEffect(() => {
+    if (!user || prefill?.from?.trim()) return
+    let active = true
+    void getUserPreferences()
+      .then((res) => {
+        if (!active) return
+        const fetched = res.home_city?.trim() || null
+        if (fetched) setHomeCity(fetched)
+      })
+      .catch(() => {
+        // Ignore offline errors.
+      })
+    return () => {
+      active = false
+    }
+  }, [user, prefill?.from])
+
+  const effectivePrefill = useMemo<SearchPrefill | undefined>(() => {
+    if (prefill?.from?.trim()) return prefill
+    if (!homeCity) return prefill
+    return { ...(prefill ?? {}), from: homeCity }
+  }, [prefill, homeCity])
 
   async function handleSearch(params: { mode: 'flights' | 'stays'; prompt: string }) {
     if (!user) {
@@ -65,7 +89,7 @@ export default function FlightsPage() {
         <SearchCard
           modes={['flights']}
           defaultMode="flights"
-          initialValues={prefill}
+          initialValues={effectivePrefill}
           onSearch={handleSearch}
           isLoading={isStarting}
         />

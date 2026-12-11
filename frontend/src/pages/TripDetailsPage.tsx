@@ -12,12 +12,15 @@ import {
   CreateRunConflictError,
   getRun,
   getRunOffers,
+  getUserPreferences,
+  getUtcTodayIso,
   isBackendUnreachableError,
   markCrossSellPrompted,
   normalizeBookingMode,
   type BookingMode,
   type RunOffersData,
 } from '../lib/api'
+import { detectCurrentCityLabel } from '../lib/nearestCity'
 import { supabase, supabaseConfigError } from '../supabase'
 import { formatBudgetDisplay, getItinerary, type AgentEvent } from '../lib/agentEvents'
 
@@ -96,6 +99,12 @@ export default function TripDetailsPage() {
   const [crossSellError, setCrossSellError] = useState<string | null>(null)
   const [isBackendOffline, setIsBackendOffline] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [addOriginInput, setAddOriginInput] = useState('')
+  const [hasEditedAddOrigin, setHasEditedAddOrigin] = useState(false)
+  const [addOriginDepartDate, setAddOriginDepartDate] = useState('')
+  const [isCreatingOriginRun, setIsCreatingOriginRun] = useState(false)
+  const [isLocatingOrigin, setIsLocatingOrigin] = useState(false)
+  const [addOriginError, setAddOriginError] = useState<string | null>(null)
 
   const channelRef = useRef<RealtimeChannel | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -513,6 +522,102 @@ export default function TripDetailsPage() {
   ]
     .filter(Boolean)
     .join(' · ')
+
+  const isOriginMissing = Boolean(
+    run &&
+      !isBooked &&
+      !isRunInProgress &&
+      !isBackendOffline &&
+      (bookingMode === 'flights' || bookingMode === 'full') &&
+      !asNonEmptyString(profilingPayload?.origin) &&
+      !asNonEmptyString(run.metadata?.origin) &&
+      offers &&
+      offers.flight_offers.length > 0 &&
+      offers.flight_offers.some((offer) => {
+        const p = offer.raw_payload as Record<string, unknown>
+        const routeLower = (offer.route ?? '').toLowerCase()
+        const isEst =
+          offer.provider === 'estimated' ||
+          offer.provider_offer_id.startsWith('estimated-') ||
+          p.is_estimated === true
+        const pOrigin = asNonEmptyString(p.origin)
+        return isEst && (routeLower.includes('origin not specified') || pOrigin === 'Origin TBD' || !pOrigin)
+      }),
+  )
+
+  const utcToday = getUtcTodayIso()
+  const validExistingDepart =
+    crossSellDepartDate && crossSellDepartDate >= utcToday ? crossSellDepartDate : ''
+  const validExistingReturn =
+    crossSellReturnDate && validExistingDepart && crossSellReturnDate >= validExistingDepart
+      ? crossSellReturnDate
+      : undefined
+  const effectiveAddOriginDepart = addOriginDepartDate.trim() || validExistingDepart
+
+  useEffect(() => {
+    if (!isOriginMissing || !user || hasEditedAddOrigin) return
+    let active = true
+    void getUserPreferences()
+      .then((res) => {
+        if (!active) return
+        const fetched = res.home_city?.trim() || ''
+        if (fetched) {
+          setAddOriginInput((prev) => (prev.trim() ? prev : fetched))
+        }
+      })
+      .catch(() => {
+        // Leave input blank for manual entry.
+      })
+    return () => {
+      active = false
+    }
+  }, [isOriginMissing, user, hasEditedAddOrigin])
+
+  async function handleLocateForAddOrigin() {
+    setIsLocatingOrigin(true)
+    setAddOriginError(null)
+    try {
+      const label = await detectCurrentCityLabel()
+      setHasEditedAddOrigin(true)
+      setAddOriginInput(label)
+    } catch (err) {
+      setAddOriginError(
+        err instanceof Error ? err.message : 'Unable to detect your location. Enter a city manually.',
+      )
+    } finally {
+      setIsLocatingOrigin(false)
+    }
+  }
+
+  async function handleCreateOriginRun() {
+    if (!run || isCreatingOriginRun) return
+    const cleanOrigin = addOriginInput.trim()
+    if (!cleanOrigin) {
+      setAddOriginError('Please enter a departure city or airport.')
+      return
+    }
+    setIsCreatingOriginRun(true)
+    setAddOriginError(null)
+    try {
+      const persona = asNonEmptyString((run as Record<string, unknown>).orchestrator_persona)
+      const created = await createRun(
+        formatPrompt(run.prompt),
+        null,
+        persona,
+        bookingMode,
+        {
+          origin: cleanOrigin,
+          departDate: effectiveAddOriginDepart || undefined,
+          returnDate: validExistingReturn,
+        },
+      )
+      navigate(`/trips/${created.run_id}`)
+    } catch (err) {
+      setAddOriginError(formatErrorMessage(err))
+    } finally {
+      setIsCreatingOriginRun(false)
+    }
+  }
 
   const budgetEvent = [...events]
     .reverse()
@@ -1043,6 +1148,80 @@ export default function TripDetailsPage() {
         {bookingMessage ? (
           <div className="vm-alert-success p-3.5 text-sm">
             {bookingMessage}
+          </div>
+        ) : null}
+
+        {isOriginMissing ? (
+          <div className="grid gap-3 rounded-2xl border border-amber-300/70 bg-amber-50/70 p-4 dark:border-amber-500/30 dark:bg-amber-950/20">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-semibold text-amber-950 dark:text-amber-100">
+                  Add departure city to get live flights
+                </div>
+                <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-200/80">
+                  This trip had no departure city, so only estimated flight placeholders are shown.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleLocateForAddOrigin()}
+                disabled={isLocatingOrigin || isCreatingOriginRun}
+                className="rounded-lg border border-amber-400/50 bg-white/80 px-2.5 py-1 text-xs font-semibold text-amber-900 transition hover:bg-white disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-900/40 dark:text-amber-100"
+              >
+                {isLocatingOrigin ? 'Locating…' : 'Use my current location'}
+              </button>
+            </div>
+
+            <div className={`grid gap-2.5 ${!validExistingDepart ? 'sm:grid-cols-2' : ''}`}>
+              <input
+                type="text"
+                aria-label="Departure city or airport"
+                value={addOriginInput}
+                onChange={(e) => {
+                  setHasEditedAddOrigin(true)
+                  setAddOriginError(null)
+                  setAddOriginInput(e.target.value)
+                }}
+                placeholder="e.g. Delhi (DEL) or Mumbai"
+                maxLength={80}
+                disabled={isCreatingOriginRun}
+                className="vm-field px-3.5 py-2 text-sm"
+              />
+              {!validExistingDepart ? (
+                <input
+                  type="date"
+                  aria-label="Departure date"
+                  min={utcToday}
+                  value={addOriginDepartDate}
+                  onChange={(e) => {
+                    setAddOriginError(null)
+                    setAddOriginDepartDate(e.target.value)
+                  }}
+                  disabled={isCreatingOriginRun}
+                  className="vm-field px-3.5 py-2 text-sm"
+                />
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {addOriginError ? (
+                <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                  {addOriginError}
+                </p>
+              ) : (
+                <span className="text-xs text-amber-800 dark:text-amber-200/80">
+                  Launches a new trip run using your same brief and destination.
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleCreateOriginRun()}
+                disabled={isCreatingOriginRun || !addOriginInput.trim()}
+                className="vm-primary-button rounded-xl px-4 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isCreatingOriginRun ? 'Creating trip…' : 'Create new trip with this departure city'}
+              </button>
+            </div>
           </div>
         ) : null}
 

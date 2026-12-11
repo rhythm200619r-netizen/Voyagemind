@@ -10,24 +10,26 @@ import logging
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Literal
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.agents.action.flight_action import _estimated_flights
 from app.agents.action.hotel_action import _estimated_hotels
 from app.agents.orchestrator import run_orchestration
 from app.agents.memory import MemoryStore
+from app.agents.memory.store import NON_TRAVEL_DNA_PREFERENCE_KEYS
 from app.agents.shared.contracts import normalize_run_mode
 from app.auth import get_user_id_from_auth_header as _get_user_id_from_auth_header
 from app.routers.chat import router as chat_router
-from app.routers.search import router as search_router
+from app.routers.search import InMemoryRateLimiter, router as search_router
 from app.settings import settings
 from app.supabase_client import get_supabase_admin_client
+from app.utils.prompt_parser import parse_prompt_fields, sanitize_origin
 
 app = FastAPI(title="VoyageMind API")
 app.include_router(chat_router)
@@ -45,6 +47,40 @@ app.add_middleware(
 
 BookingMode = Literal["flights", "stays", "full"]
 
+preview_rate_limiter = InMemoryRateLimiter(max_requests=30, window_seconds=60.0)
+
+
+def _validate_run_dates(depart_date: date | None, return_date: date | None) -> None:
+    today_utc = datetime.now(timezone.utc).date()
+    if depart_date is not None and depart_date < today_utc:
+        raise ValueError("depart_date cannot be in the past")
+    if return_date is not None:
+        if depart_date is not None and return_date < depart_date:
+            raise ValueError("return_date must be on or after depart_date")
+        if depart_date is None and return_date < today_utc:
+            raise ValueError("return_date cannot be in the past")
+
+
+class RunPreviewRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=2000)
+    mode: BookingMode = "full"
+    depart_date: date | None = None
+    return_date: date | None = None
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> RunPreviewRequest:
+        _validate_run_dates(self.depart_date, self.return_date)
+        return self
+
+
+class RunPreviewResponse(BaseModel):
+    origin: str | None = None
+    destination: str | None = None
+    dates: dict[str, str] = Field(default_factory=dict)
+    days: int | None = None
+    travelers: int | None = None
+    missing_fields: list[str] = Field(default_factory=list)
+
 
 class CreateRunRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
@@ -52,7 +88,29 @@ class CreateRunRequest(BaseModel):
     orchestrator_persona: str | None = None
     mode: BookingMode | None = None
     parent_run_id: str | None = None
+    origin: str | None = None
+    depart_date: date | None = None
+    return_date: date | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("origin")
+    @classmethod
+    def validate_origin(cls, value: str | None) -> str | None:
+        return sanitize_origin(value)
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> CreateRunRequest:
+        _validate_run_dates(self.depart_date, self.return_date)
+        return self
+
+
+class UpdatePreferencesRequest(BaseModel):
+    home_city: str | None = None
+
+    @field_validator("home_city")
+    @classmethod
+    def validate_home_city(cls, value: str | None) -> str | None:
+        return sanitize_origin(value)
 
 
 class CreateRunResponse(BaseModel):
@@ -332,6 +390,38 @@ def _merge_run_metadata(existing: Any, patch: dict[str, Any]) -> dict[str, Any]:
     return {**base, **patch}
 
 
+@app.post("/runs/preview", response_model=RunPreviewResponse)
+def preview_run(
+    req: RunPreviewRequest,
+    authorization: str | None = Header(default=None),
+) -> RunPreviewResponse:
+    user_id = _get_user_id_from_auth_header(authorization)
+    preview_rate_limiter.check_and_record(user_id)
+
+    parsed = parse_prompt_fields(req.prompt)
+    dates = dict(parsed.dates)
+    if req.depart_date is not None:
+        dates["depart"] = req.depart_date.isoformat()
+    if req.return_date is not None:
+        dates["return"] = req.return_date.isoformat()
+
+    missing_fields: list[str] = []
+    if req.mode != "stays":
+        if not parsed.origin:
+            missing_fields.append("origin")
+        if not dates.get("depart"):
+            missing_fields.append("depart_date")
+
+    return RunPreviewResponse(
+        origin=parsed.origin,
+        destination=parsed.destination,
+        dates=dates,
+        days=parsed.days,
+        travelers=parsed.travelers,
+        missing_fields=missing_fields,
+    )
+
+
 @app.post("/runs", response_model=CreateRunResponse)
 def create_run(
     req: CreateRunRequest,
@@ -391,6 +481,14 @@ def create_run(
     metadata_patch: dict[str, Any] = {"mode": run_mode}
     if parent_run_id:
         metadata_patch["parent_run_id"] = parent_run_id
+    if req.origin:
+        metadata_patch["origin"] = req.origin
+    depart_date_str = req.depart_date.isoformat() if req.depart_date is not None else None
+    return_date_str = req.return_date.isoformat() if req.return_date is not None else None
+    if depart_date_str:
+        metadata_patch["depart_date"] = depart_date_str
+    if return_date_str:
+        metadata_patch["return_date"] = return_date_str
     metadata = _merge_run_metadata(req.metadata, metadata_patch)
 
     insert_payload: dict[str, Any] = {
@@ -427,15 +525,25 @@ def create_run(
         prompt_str: str,
         u_id: str | None,
         mode_str: str,
+        origin_str: str | None,
+        depart_str: str | None,
+        return_str: str | None,
     ) -> None:
         try:
-            await run_orchestration(
-                supabase=supabase_client,
-                run_id=run_id_str,
-                prompt=prompt_str,
-                user_id=u_id,
-                mode=mode_str,
-            )
+            run_kwargs: dict[str, Any] = {
+                "supabase": supabase_client,
+                "run_id": run_id_str,
+                "prompt": prompt_str,
+                "user_id": u_id,
+                "mode": mode_str,
+            }
+            if origin_str is not None:
+                run_kwargs["origin"] = origin_str
+            if depart_str is not None:
+                run_kwargs["depart_date"] = depart_str
+            if return_str is not None:
+                run_kwargs["return_date"] = return_str
+            await run_orchestration(**run_kwargs)
         except Exception as exc:  # noqa: BLE001
             supabase_client.table("agent_events").insert(
                 {
@@ -448,7 +556,17 @@ def create_run(
             ).execute()
             supabase_client.table("agent_runs").update({"status": "failed"}).eq("id", run_id_str).execute()
 
-    background.add_task(safe_runner, supabase, run_id, req.prompt, user_id, run_mode)
+    background.add_task(
+        safe_runner,
+        supabase,
+        run_id,
+        req.prompt,
+        user_id,
+        run_mode,
+        req.origin,
+        depart_date_str,
+        return_date_str,
+    )
 
     return CreateRunResponse(run_id=run_id)
 
@@ -809,20 +927,61 @@ def get_user_preferences(authorization: str | None = Header(default=None)) -> di
     )
 
     preferences: dict[str, str] = {}
+    home_city: str | None = None
 
     if res.data:
         # Group by preference_key, keeping most recent value
         seen_keys: set[str] = set()
         for row in res.data:
             key = row.get("preference_key")
-            if key and key not in seen_keys:
-                preferences[key] = row.get("preference_value", "")
-                seen_keys.add(key)
+            if not key or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            val = row.get("preference_value", "")
+            if key == "home_city":
+                home_city = val or None
+            elif key not in NON_TRAVEL_DNA_PREFERENCE_KEYS:
+                preferences[key] = val
 
     return {
         "preferences": preferences,
+        "home_city": home_city,
         "trips_count": trips_count,
     }
+
+
+@app.put("/users/me/preferences")
+def update_user_preferences(
+    req: UpdatePreferencesRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Save or clear the authenticated user's home_city preference."""
+    user_id = _get_user_id_from_auth_header(authorization)
+
+    try:
+        supabase = get_supabase_admin_client()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    if req.home_city:
+        row = {
+            "user_id": user_id,
+            "preference_key": "home_city",
+            "preference_value": req.home_city,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "metadata": {"source": "profile"},
+        }
+        supabase.table("user_preferences").upsert(row, on_conflict="user_id,preference_key").execute()
+    else:
+        (
+            supabase.table("user_preferences")
+            .delete()
+            .eq("user_id", user_id)
+            .eq("preference_key", "home_city")
+            .execute()
+        )
+
+    return {"home_city": req.home_city}
 
 
 def _placeholder_embedding_1536(text: str) -> list[float]:

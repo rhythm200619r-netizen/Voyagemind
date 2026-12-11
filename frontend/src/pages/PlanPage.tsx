@@ -3,19 +3,36 @@ import type { ChangeEvent, FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import { useAuth } from '../auth/AuthContext'
-import { createRun } from '../lib/api'
+import { MissingTripFields } from '../components/MissingTripFields'
+import {
+  createRun,
+  getUserPreferences,
+  getUtcTodayIso,
+  previewRun,
+  updateHomeCity,
+  type RunPreviewResponse,
+} from '../lib/api'
 import { supabase, supabaseConfigError } from '../supabase'
 
 const PENDING_PROMPT_KEY = 'voyagemind.pendingPlanPrompt'
 const PENDING_PERSONA_KEY = 'voyagemind.pendingPlanPersona'
 const DEFAULT_PLAN_PROMPT = 'Plan a 3-day trip to Tokyo for food and museums under $1200'
 
+type PlanLocationState = {
+  initialPrompt?: string
+  initialOrigin?: string
+  initialDepartDate?: string
+  initialReturnDate?: string
+  saveAsHomeCity?: boolean
+} | null
+
 export default function PlanPage() {
   const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
 
-  const initialPrompt = (location.state as { initialPrompt?: string } | null)?.initialPrompt
+  const locationState = location.state as PlanLocationState
+  const initialPrompt = locationState?.initialPrompt
 
   const [prompt, setPrompt] = useState(() => {
     const fromState = initialPrompt?.trim()
@@ -37,9 +54,18 @@ export default function PlanPage() {
     }
   })
 
+  const [originInput, setOriginInput] = useState(() => locationState?.initialOrigin?.trim() ?? '')
+  const [hasEditedOrigin, setHasEditedOrigin] = useState(() => Boolean(locationState?.initialOrigin?.trim()))
+  const [homeCity, setHomeCity] = useState<string | null>(null)
+  const [departDateInput, setDepartDateInput] = useState(() => locationState?.initialDepartDate?.trim() ?? '')
+  const [returnDateInput, setReturnDateInput] = useState(() => locationState?.initialReturnDate?.trim() ?? '')
+  const [saveAsHomeCity, setSaveAsHomeCity] = useState(() => Boolean(locationState?.saveAsHomeCity))
+  const [preview, setPreview] = useState<RunPreviewResponse | null>(null)
+
   const [isStarting, setIsStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const startBtnRef = useRef<HTMLButtonElement | null>(null)
+  const minDate = getUtcTodayIso()
 
   useEffect(() => {
     if (initialPrompt?.trim()) {
@@ -54,10 +80,85 @@ export default function PlanPage() {
   }, [initialPrompt])
 
   useEffect(() => {
+    if (locationState?.initialOrigin?.trim()) {
+      setOriginInput(locationState.initialOrigin.trim())
+      setHasEditedOrigin(true)
+    }
+    if (locationState?.initialDepartDate?.trim()) {
+      setDepartDateInput(locationState.initialDepartDate.trim())
+    }
+    if (locationState?.initialReturnDate?.trim()) {
+      setReturnDateInput(locationState.initialReturnDate.trim())
+    }
+    if (typeof locationState?.saveAsHomeCity === 'boolean') {
+      setSaveAsHomeCity(locationState.saveAsHomeCity)
+    }
+  }, [
+    locationState?.initialOrigin,
+    locationState?.initialDepartDate,
+    locationState?.initialReturnDate,
+    locationState?.saveAsHomeCity,
+  ])
+
+  useEffect(() => {
     if (user && initialPrompt?.trim()) {
       startBtnRef.current?.focus()
     }
   }, [user, initialPrompt])
+
+  useEffect(() => {
+    let active = true
+    async function loadHomeCity() {
+      if (!user) {
+        setHomeCity(null)
+        return
+      }
+      try {
+        const res = await getUserPreferences()
+        if (!active) return
+        const fetched = res.home_city?.trim() || null
+        setHomeCity(fetched)
+        if (fetched && !hasEditedOrigin) {
+          setOriginInput((prev) => (prev.trim() ? prev : fetched))
+        }
+      } catch {
+        // Offline or unreachable backend: leave manual input available.
+      }
+    }
+    void loadHomeCity()
+    return () => {
+      active = false
+    }
+  }, [user, hasEditedOrigin])
+
+  useEffect(() => {
+    const trimmed = prompt.trim()
+    if (!user || !trimmed) {
+      setPreview(null)
+      return
+    }
+
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void previewRun({
+        prompt: trimmed,
+        mode: 'full',
+        departDate: departDateInput.trim() || null,
+        returnDate: returnDateInput.trim() || null,
+      })
+        .then((res) => {
+          if (!cancelled) setPreview(res)
+        })
+        .catch(() => {
+          // Keep current state cleanly if preview cannot run.
+        })
+    }, 250)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [user, prompt, departDateInput, returnDateInput])
 
   async function startRun() {
     const trimmedPrompt = prompt.trim()
@@ -88,7 +189,50 @@ export default function PlanPage() {
     setError(null)
 
     try {
-      const data = await createRun(trimmedPrompt, null, persona.trim() || null, 'full')
+      let currentPreview = preview
+      try {
+        currentPreview = await previewRun({
+          prompt: trimmedPrompt,
+          mode: 'full',
+          departDate: departDateInput.trim() || null,
+          returnDate: returnDateInput.trim() || null,
+        })
+        setPreview(currentPreview)
+      } catch {
+        // If preview fails temporarily (e.g., offline), fall back to cached preview if present.
+      }
+
+      const missing = currentPreview?.missing_fields ?? []
+      const requiresOrigin = missing.includes('origin')
+      const requiresDepart = missing.includes('depart_date')
+
+      const cleanOrigin = originInput.trim()
+      const cleanDepart = departDateInput.trim()
+      const cleanReturn = returnDateInput.trim()
+
+      if (requiresOrigin && !cleanOrigin) {
+        setError('Please enter your departure city or airport before starting your trip.')
+        return
+      }
+      if (requiresDepart && !cleanDepart) {
+        setError('Please choose a departure date before starting your trip.')
+        return
+      }
+      if (cleanDepart && cleanReturn && cleanReturn < cleanDepart) {
+        setError('Return date must be on or after depart date.')
+        return
+      }
+
+      if (requiresOrigin && saveAsHomeCity && cleanOrigin) {
+        await updateHomeCity(cleanOrigin)
+        setHomeCity(cleanOrigin)
+      }
+
+      const data = await createRun(trimmedPrompt, null, persona.trim() || null, 'full', {
+        origin: requiresOrigin && cleanOrigin ? cleanOrigin : undefined,
+        departDate: cleanDepart || undefined,
+        returnDate: cleanReturn || undefined,
+      })
       try {
         window.sessionStorage.removeItem(PENDING_PROMPT_KEY)
         window.sessionStorage.removeItem(PENDING_PERSONA_KEY)
@@ -147,6 +291,35 @@ export default function PlanPage() {
             placeholder="e.g. concise, luxury-focused, budget-friendly"
           />
         </label>
+
+        {user && preview ? (
+          <MissingTripFields
+            needsOrigin={preview.missing_fields.includes('origin')}
+            needsDepartDate={!preview.dates.depart || preview.missing_fields.includes('depart_date') || Boolean(departDateInput)}
+            showReturnDate={!preview.dates.return || Boolean(returnDateInput)}
+            origin={originInput}
+            onOriginChange={(val) => {
+              setHasEditedOrigin(true)
+              setOriginInput(val)
+              setError(null)
+            }}
+            departDate={departDateInput}
+            onDepartDateChange={(val) => {
+              setDepartDateInput(val)
+              setError(null)
+            }}
+            returnDate={returnDateInput}
+            onReturnDateChange={(val) => {
+              setReturnDateInput(val)
+              setError(null)
+            }}
+            prefilledHomeCity={homeCity}
+            saveAsHomeCity={saveAsHomeCity}
+            onSaveAsHomeCityChange={setSaveAsHomeCity}
+            isSignedIn={Boolean(user)}
+            minDate={minDate}
+          />
+        ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-3">

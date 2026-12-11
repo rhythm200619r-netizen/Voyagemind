@@ -8,6 +8,14 @@ import {
   Loader2,
 } from "lucide-react";
 import { dispatchTakeoffBoost } from "../../lib/flightEvents";
+import { useAuth } from "../../auth/AuthContext";
+import { MissingTripFields } from "../MissingTripFields";
+import {
+  getUserPreferences,
+  getUtcTodayIso,
+  previewRun,
+  type RunPreviewResponse,
+} from "../../lib/api";
 
 const PRESET_CHIPS = [
   "5 days in Kyoto under ₹1.2L",
@@ -41,13 +49,53 @@ interface HeroSectionProps {
 
 export function HeroSection({ prompt, onPromptChange }: HeroSectionProps) {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [traceOpen, setTraceOpen] = useState(false);
   const [traceSteps, setTraceSteps] = useState<TraceStep[]>([]);
   const [isTracing, setIsTracing] = useState(false);
   const [isLaunching, setIsLaunching] = useState(false);
+  const [heroPreview, setHeroPreview] = useState<RunPreviewResponse | null>(null);
+  const [heroOrigin, setHeroOrigin] = useState("");
+  const [hasEditedOrigin, setHasEditedOrigin] = useState(false);
+  const [heroHomeCity, setHeroHomeCity] = useState<string | null>(null);
+  const [heroDepartDate, setHeroDepartDate] = useState("");
+  const [heroReturnDate, setHeroReturnDate] = useState("");
+  const [saveAsHomeCity, setSaveAsHomeCity] = useState(false);
+  const [heroError, setHeroError] = useState<string | null>(null);
 
   const launchTimerRef = useRef<number | null>(null);
   const traceTimerRef = useRef<number | null>(null);
+  const minDate = getUtcTodayIso();
+
+  useEffect(() => {
+    let active = true;
+    async function loadHomeCity() {
+      if (!user) {
+        setHeroHomeCity(null);
+        return;
+      }
+      try {
+        const res = await getUserPreferences();
+        if (!active) return;
+        const fetched = res.home_city?.trim() || null;
+        setHeroHomeCity(fetched);
+        if (fetched && !hasEditedOrigin) {
+          setHeroOrigin((prev) => (prev.trim() ? prev : fetched));
+        }
+      } catch {
+        // Optional prefill; ignore when offline.
+      }
+    }
+    void loadHomeCity();
+    return () => {
+      active = false;
+    };
+  }, [user, hasEditedOrigin]);
+
+  useEffect(() => {
+    setHeroPreview(null);
+    setHeroError(null);
+  }, [prompt]);
 
   useEffect(() => {
     return () => {
@@ -84,16 +132,57 @@ export function HeroSection({ prompt, onPromptChange }: HeroSectionProps) {
     runAgentTrace(chip);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const navigateToPlan = (trimmed: string) => {
+    dispatchTakeoffBoost();
+    setIsLaunching(true);
+    launchTimerRef.current = window.setTimeout(() => {
+      navigate("/plan", {
+        state: {
+          initialPrompt: trimmed,
+          initialOrigin: heroOrigin.trim() || undefined,
+          initialDepartDate: heroDepartDate.trim() || undefined,
+          initialReturnDate: heroReturnDate.trim() || undefined,
+          saveAsHomeCity,
+        },
+      });
+    }, 350);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || isLaunching) return;
 
-    dispatchTakeoffBoost();
-    setIsLaunching(true);
-    launchTimerRef.current = window.setTimeout(() => {
-      navigate("/plan", { state: { initialPrompt: trimmed } });
-    }, 350);
+    setHeroError(null);
+    if (user) {
+      try {
+        const preview = await previewRun({
+          prompt: trimmed,
+          mode: "full",
+          departDate: heroDepartDate.trim() || null,
+          returnDate: heroReturnDate.trim() || null,
+        });
+        setHeroPreview(preview);
+
+        const missingOrigin = preview.missing_fields.includes("origin");
+        const missingDepart = preview.missing_fields.includes("depart_date");
+
+        if (
+          (missingOrigin && !heroOrigin.trim()) ||
+          (missingDepart && !heroDepartDate.trim())
+        ) {
+          return;
+        }
+        if (heroDepartDate && heroReturnDate && heroReturnDate < heroDepartDate) {
+          setHeroError("Return date must be on or after depart date.");
+          return;
+        }
+      } catch {
+        // Fall through to PlanPage if preview fails.
+      }
+    }
+
+    navigateToPlan(trimmed);
   };
 
   return (
@@ -155,6 +244,43 @@ export function HeroSection({ prompt, onPromptChange }: HeroSectionProps) {
             )}
           </button>
         </form>
+
+        {user && heroPreview && (heroPreview.missing_fields.includes("origin") || heroPreview.missing_fields.includes("depart_date")) ? (
+          <div className="mt-3">
+            <MissingTripFields
+              compact
+              needsOrigin={heroPreview.missing_fields.includes("origin")}
+              needsDepartDate={!heroPreview.dates.depart || heroPreview.missing_fields.includes("depart_date")}
+              showReturnDate={!heroPreview.dates.return || Boolean(heroReturnDate)}
+              origin={heroOrigin}
+              onOriginChange={(val) => {
+                setHasEditedOrigin(true);
+                setHeroOrigin(val);
+                setHeroError(null);
+              }}
+              departDate={heroDepartDate}
+              onDepartDateChange={(val) => {
+                setHeroDepartDate(val);
+                setHeroError(null);
+              }}
+              returnDate={heroReturnDate}
+              onReturnDateChange={(val) => {
+                setHeroReturnDate(val);
+                setHeroError(null);
+              }}
+              prefilledHomeCity={heroHomeCity}
+              saveAsHomeCity={saveAsHomeCity}
+              onSaveAsHomeCityChange={setSaveAsHomeCity}
+              isSignedIn={Boolean(user)}
+              minDate={minDate}
+            />
+            {heroError ? (
+              <p role="alert" className="mt-2 text-xs text-rose-600 dark:text-rose-400">
+                {heroError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* Clickable Preset Chips */}
         <div className="mt-4 flex flex-wrap items-center gap-2">

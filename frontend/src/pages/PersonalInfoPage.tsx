@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { useAuth } from '../auth/AuthContext'
+import { getUserPreferences, updateHomeCity } from '../lib/api'
+import { detectCurrentCityLabel } from '../lib/nearestCity'
 import { supabase, supabaseConfigError } from '../supabase'
 
 type RunStats = {
@@ -24,6 +26,14 @@ export default function PersonalInfoPage() {
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false)
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const [passwordNotice, setPasswordNotice] = useState<string | null>(null)
+
+  const [homeCityInput, setHomeCityInput] = useState('')
+  const [savedHomeCity, setSavedHomeCity] = useState<string | null>(null)
+  const [isLoadingHomeCity, setIsLoadingHomeCity] = useState(false)
+  const [isSavingHomeCity, setIsSavingHomeCity] = useState(false)
+  const [isLocatingHomeCity, setIsLocatingHomeCity] = useState(false)
+  const [homeCityError, setHomeCityError] = useState<string | null>(null)
+  const [homeCityNotice, setHomeCityNotice] = useState<string | null>(null)
 
   const memberSince = useMemo(() => {
     if (!user?.created_at) return 'Unknown'
@@ -58,7 +68,10 @@ export default function PersonalInfoPage() {
           .eq('user_id', user.id)
 
         if (!prefError && prefRows) {
-          setPreferenceCount(new Set(prefRows.map((row) => row.preference_key)).size)
+          const dnaKeys = prefRows
+            .map((row) => row.preference_key)
+            .filter((key): key is string => Boolean(key) && key !== 'home_city')
+          setPreferenceCount(new Set(dnaKeys).size)
         }
       } finally {
         setIsLoadingStats(false)
@@ -67,6 +80,78 @@ export default function PersonalInfoPage() {
 
     loadSummary()
   }, [user])
+
+  useEffect(() => {
+    let active = true
+    async function loadHomeCity() {
+      if (!user) return
+      setIsLoadingHomeCity(true)
+      try {
+        const res = await getUserPreferences()
+        if (!active) return
+        setSavedHomeCity(res.home_city ?? null)
+        setHomeCityInput(res.home_city ?? '')
+      } catch {
+        // Keep form usable even if backend is offline
+      } finally {
+        if (active) setIsLoadingHomeCity(false)
+      }
+    }
+    void loadHomeCity()
+    return () => {
+      active = false
+    }
+  }, [user])
+
+  async function handleSaveHomeCity(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setHomeCityError(null)
+    setHomeCityNotice(null)
+    const trimmed = homeCityInput.trim()
+    setIsSavingHomeCity(true)
+    try {
+      const updated = await updateHomeCity(trimmed || null)
+      setSavedHomeCity(updated.home_city)
+      setHomeCityInput(updated.home_city ?? '')
+      setHomeCityNotice(updated.home_city ? 'Home city saved.' : 'Home city cleared.')
+    } catch (err) {
+      setHomeCityError(err instanceof Error ? err.message : 'Unable to update home city.')
+    } finally {
+      setIsSavingHomeCity(false)
+    }
+  }
+
+  async function handleClearHomeCity() {
+    setHomeCityError(null)
+    setHomeCityNotice(null)
+    setIsSavingHomeCity(true)
+    try {
+      await updateHomeCity(null)
+      setSavedHomeCity(null)
+      setHomeCityInput('')
+      setHomeCityNotice('Home city cleared.')
+    } catch (err) {
+      setHomeCityError(err instanceof Error ? err.message : 'Unable to clear home city.')
+    } finally {
+      setIsSavingHomeCity(false)
+    }
+  }
+
+  async function handleUseCurrentLocationForHome() {
+    setIsLocatingHomeCity(true)
+    setHomeCityError(null)
+    setHomeCityNotice(null)
+    try {
+      const label = await detectCurrentCityLabel()
+      setHomeCityInput(label)
+    } catch (err) {
+      setHomeCityError(
+        err instanceof Error ? err.message : 'Unable to detect your location. Please type your city manually.',
+      )
+    } finally {
+      setIsLocatingHomeCity(false)
+    }
+  }
 
   async function handlePasswordUpdate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -152,6 +237,76 @@ export default function PersonalInfoPage() {
           <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">Preference Keys</div>
           <div className="mt-2 font-mono text-2xl font-bold text-[color:var(--page-text)]">{isLoadingStats ? '...' : preferenceCount}</div>
         </article>
+      </section>
+
+      <section className="theme-surface-strong rounded-3xl border p-6 shadow-[0_14px_40px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.3)]">
+        <div className="mb-4 grid gap-1">
+          <h2 className="display text-2xl font-bold text-[color:var(--page-text)]">Travel Defaults</h2>
+          <p className="text-sm text-[color:var(--body-muted)]">
+            Set an optional default departure city or airport. Used only to prefill trip searches when you omit an origin.
+          </p>
+        </div>
+
+        <form className="grid gap-4 md:max-w-xl" onSubmit={handleSaveHomeCity}>
+          <div className="grid gap-1.5 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="personal-home-city" className="font-medium text-[color:var(--body-muted)]">
+                Home city / airport
+              </label>
+              <button
+                type="button"
+                onClick={() => void handleUseCurrentLocationForHome()}
+                disabled={isLocatingHomeCity || isSavingHomeCity}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-900/50"
+              >
+                {isLocatingHomeCity ? 'Locating…' : 'Use my current location'}
+              </button>
+            </div>
+            <input
+              id="personal-home-city"
+              type="text"
+              className="vm-field px-3.5 py-2.5 text-sm"
+              value={homeCityInput}
+              onChange={(e) => {
+                setHomeCityError(null)
+                setHomeCityNotice(null)
+                setHomeCityInput(e.target.value)
+              }}
+              placeholder={isLoadingHomeCity ? 'Loading…' : 'e.g. Delhi (DEL) or Mumbai'}
+              maxLength={80}
+              disabled={isLoadingHomeCity}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={isSavingHomeCity || isLoadingHomeCity}
+              className="vm-primary-button rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
+            >
+              {isSavingHomeCity ? 'Saving…' : 'Save home city'}
+            </button>
+            {savedHomeCity ? (
+              <button
+                type="button"
+                onClick={() => void handleClearHomeCity()}
+                disabled={isSavingHomeCity}
+                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-[color:var(--page-text)] transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
+
+          {homeCityError ? (
+            <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+              {homeCityError}
+            </p>
+          ) : null}
+          {homeCityNotice ? (
+            <p className="text-sm text-emerald-600 dark:text-emerald-400">{homeCityNotice}</p>
+          ) : null}
+        </form>
       </section>
 
       <section className="theme-surface-strong rounded-3xl border p-6 shadow-[0_14px_40px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.3)]">

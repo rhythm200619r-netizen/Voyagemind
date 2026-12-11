@@ -18,12 +18,28 @@ async def run_orchestration(
     prompt: str,
     user_id: str | None = None,
     mode: str | RunMode | None = None,
+    origin: str | None = None,
+    depart_date: str | None = None,
+    return_date: str | None = None,
 ) -> None:
     """Thin coordinator: Profiling -> Planning -> Action."""
 
     memory = MemoryStore(supabase=supabase)
     resolved_user_id = user_id or memory.get_run_user_id(run_id=run_id)
-    run_mode = normalize_run_mode(mode if mode is not None else memory.get_run_mode(run_id=run_id))
+    run_metadata = memory.get_run_metadata(run_id=run_id)
+    run_mode = normalize_run_mode(mode if mode is not None else run_metadata.get("mode", "full"))
+
+    resolved_origin = origin if origin is not None else run_metadata.get("origin")
+    resolved_depart = depart_date if depart_date is not None else run_metadata.get("depart_date")
+    resolved_return = return_date if return_date is not None else run_metadata.get("return_date")
+
+    ctx_metadata: dict[str, object] = {"mode": run_mode.value}
+    if isinstance(resolved_origin, str) and resolved_origin.strip():
+        ctx_metadata["origin"] = resolved_origin.strip()
+    if isinstance(resolved_depart, str) and resolved_depart.strip():
+        ctx_metadata["depart_date"] = resolved_depart.strip()
+    if isinstance(resolved_return, str) and resolved_return.strip():
+        ctx_metadata["return_date"] = resolved_return.strip()
 
     try:
         memory.set_run_status(run_id=run_id, status="running")
@@ -40,7 +56,7 @@ async def run_orchestration(
             prompt=prompt,
             user_id=resolved_user_id,
             mode=run_mode,
-            metadata={"mode": run_mode.value},
+            metadata=ctx_metadata,
         )
         
         past_preferences = {}

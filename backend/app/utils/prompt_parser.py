@@ -3,9 +3,18 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 import re
+from typing import Any
+import unicodedata
 
 _CLAUSE_END = (
     r"(?=\s+(?:depart(?:ure)?|return(?:ing)?|check-?in|check-?out|"
+    r"for\s+\d+\s+(?:travelers?|travellers?|guests?|adults?|people|persons?)|"
+    r"under|within|below|max(?:imum)?|budget|around|approx(?:imately)?|"
+    r"up\s*to|upto|focused\s+on|with\s+vibes?)\b|[,.;]|$)"
+)
+
+_TRIP_CLAUSE_END = (
+    r"(?=\s+(?:from|depart(?:ure)?|return(?:ing)?|check-?in|check-?out|"
     r"for\s+\d+\s+(?:travelers?|travellers?|guests?|adults?|people|persons?)|"
     r"under|within|below|max(?:imum)?|budget|around|approx(?:imately)?|"
     r"up\s*to|upto|focused\s+on|with\s+vibes?)\b|[,.;]|$)"
@@ -16,15 +25,53 @@ _FROM_TO_RE = re.compile(
     re.IGNORECASE,
 )
 
+_FROM_ONLY_RE = re.compile(
+    rf"\bfrom\s+(?P<origin>.+?){_CLAUSE_END}",
+    re.IGNORECASE,
+)
+
 _STAYS_IN_RE = re.compile(
     rf"\b(?:find|search)\s+stays\s+in\s+(?P<destination>.+?){_CLAUSE_END}",
     re.IGNORECASE,
 )
 
 _TRIP_TO_RE = re.compile(
-    rf"\b(?:trip|travel|fly|flight|flights|get|go|going|head|heading)\s+to\s+(?P<destination>.+?){_CLAUSE_END}",
+    rf"\b(?:trip|travel|fly|flight|flights|get|go|going|head|heading)\s+to\s+(?P<destination>.+?){_TRIP_CLAUSE_END}",
     re.IGNORECASE,
 )
+
+_ALLOWED_ORIGIN_PUNCT = frozenset({".", ",", "-", "'", "(", ")"})
+
+
+def sanitize_origin(value: Any) -> str | None:
+    """Validate and sanitize a structured origin city/airport string."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("origin must be a string")
+
+    no_ctrl = "".join(ch for ch in value if unicodedata.category(ch) not in ("Cc", "Cf"))
+    cleaned = " ".join(no_ctrl.strip().split())
+    if not cleaned:
+        return None
+    if len(cleaned) < 2 or len(cleaned) > 80:
+        raise ValueError("origin must be between 2 and 80 characters")
+
+    for ch in cleaned:
+        cat = unicodedata.category(ch)
+        if ch == " " or ch in _ALLOWED_ORIGIN_PUNCT or cat.startswith(("L", "N")):
+            continue
+        raise ValueError("origin contains unsupported characters")
+
+    return cleaned
+
+
+def safe_origin_or_none(value: Any) -> str | None:
+    """Best-effort sanitize_origin that returns None instead of raising."""
+    try:
+        return sanitize_origin(value)
+    except ValueError:
+        return None
 
 _DEPART_RE = re.compile(r"\bdepart(?:ure)?\s*:?\s*(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
 _RETURN_RE = re.compile(r"\breturn(?:ing)?\s*:?\s*(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
@@ -120,6 +167,10 @@ def parse_prompt_fields(prompt: str) -> ParsedPromptFields:
             trip_to_match = _TRIP_TO_RE.search(prompt)
             if trip_to_match:
                 destination = _clean_place(trip_to_match.group("destination"))
+
+        from_only_match = _FROM_ONLY_RE.search(prompt)
+        if from_only_match:
+            origin = _clean_place(from_only_match.group("origin"))
 
     dates: dict[str, str] = {}
     depart_match = _DEPART_RE.search(prompt)

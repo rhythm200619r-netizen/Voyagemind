@@ -22,6 +22,8 @@ from app.agents.shared.events import AgentEvent
 from app.agents.memory.base import MemoryModule
 from app.agents.shared.module_mapping import module_for_agent
 
+NON_TRAVEL_DNA_PREFERENCE_KEYS = frozenset({"home_city"})
+
 
 def _extract_preferences_with_llm(result_payload: dict[str, Any]) -> dict[str, str]:
     """Extract travel preferences from trip result using Groq LLM.
@@ -189,6 +191,17 @@ class MemoryStore(MemoryModule):
         except Exception:
             return "full"
         return "full"
+
+    def get_run_metadata(self, *, run_id: str) -> dict[str, Any]:
+        """Best-effort lookup of metadata dict from public.agent_runs."""
+
+        try:
+            run_data = self.supabase.table("agent_runs").select("metadata").eq("id", run_id).maybe_single().execute()
+            if run_data.data and isinstance(run_data.data.get("metadata"), dict):
+                return dict(run_data.data["metadata"])
+        except Exception:
+            return {}
+        return {}
 
     def set_run_status(self, *, run_id: str, status: str) -> None:
         """Update agent_runs.status (queued/running/completed/failed)."""
@@ -764,11 +777,15 @@ class MemoryStore(MemoryModule):
         return data
 
     def get_user_preferences(self, *, user_id: str) -> dict[str, str]:
-        """Fetch long-term user preferences as a key-value mapping."""
+        """Fetch long-term Travel DNA user preferences as a key-value mapping."""
         try:
             result = self.supabase.table("user_preferences").select("preference_key,preference_value").eq("user_id", user_id).execute()
             rows = result.data or []
-            return {row["preference_key"]: row["preference_value"] for row in rows}
+            return {
+                row["preference_key"]: row["preference_value"]
+                for row in rows
+                if row.get("preference_key") and row["preference_key"] not in NON_TRAVEL_DNA_PREFERENCE_KEYS
+            }
         except Exception:
             return {}
 

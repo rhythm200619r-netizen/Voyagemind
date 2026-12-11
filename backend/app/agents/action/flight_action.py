@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -15,6 +16,7 @@ from app.agents.shared.provider_cache import FLIGHT_SEARCH_TTL, LOOKUP_TTL, cach
 from app.agents.shared.rapidapi_retry import rapidapi_get_with_backoff
 from app.agents.memory.store import MemoryStore
 from app.settings import settings
+from app.utils.prompt_parser import safe_origin_or_none
 
 logger = logging.getLogger(__name__)
 
@@ -109,29 +111,38 @@ def _normalize_provider_flight_options(
     return normalized
 
 
+_CITY_CODE_LABEL_RE = re.compile(r"^(?P<city>.+?)\s*\((?P<code>[A-Za-z]{3})\)$")
+
+
 async def _resolve_sky_id(client: httpx.AsyncClient, city: str, headers: dict[str, str]) -> tuple[str, str]:
     """Resolve a city name or airport/city code to Skyscanner skyId + entityId via searchAirport."""
     async def resolve() -> tuple[str, str]:
-        resp = await rapidapi_get_with_backoff(
-            client,
-            _SKY_AIRPORT_URL,
-            headers=headers,
-            params={"query": city, "locale": "en-US"},
-        )
-        data = resp.json().get("data")
-        if not isinstance(data, list) or not data:
-            raise ValueError(f"No airport results for '{city}'")
+        candidates = [city]
+        label_match = _CITY_CODE_LABEL_RE.match(city.strip())
+        if label_match:
+            candidates = [label_match.group("code").upper(), label_match.group("city").strip(), city]
 
-        for airport in data:
-            if not isinstance(airport, dict):
+        for query in candidates:
+            resp = await rapidapi_get_with_backoff(
+                client,
+                _SKY_AIRPORT_URL,
+                headers=headers,
+                params={"query": query, "locale": "en-US"},
+            )
+            data = resp.json().get("data")
+            if not isinstance(data, list) or not data:
                 continue
-            navigation = airport.get("navigation")
-            relevant_params = navigation.get("relevantFlightParams") if isinstance(navigation, dict) else None
-            identifiers = relevant_params if isinstance(relevant_params, dict) else airport
-            sky_id = identifiers.get("skyId")
-            entity_id = identifiers.get("entityId")
-            if isinstance(sky_id, str) and sky_id and isinstance(entity_id, str) and entity_id:
-                return sky_id, entity_id
+
+            for airport in data:
+                if not isinstance(airport, dict):
+                    continue
+                navigation = airport.get("navigation")
+                relevant_params = navigation.get("relevantFlightParams") if isinstance(navigation, dict) else None
+                identifiers = relevant_params if isinstance(relevant_params, dict) else airport
+                sky_id = identifiers.get("skyId")
+                entity_id = identifiers.get("entityId")
+                if isinstance(sky_id, str) and sky_id and isinstance(entity_id, str) and entity_id:
+                    return sky_id, entity_id
 
         raise ValueError(f"Airport results for '{city}' did not contain flight identifiers")
 
@@ -307,7 +318,8 @@ class FlightAction(ActionModule):
         for task_id in plan.ordering:
             if task_id == "flight_strategy":
                 destination = constraints.destination or "Anywhere"
-                origin = constraints.origin or "Origin not specified"
+                sanitized_origin = safe_origin_or_none(constraints.origin)
+                origin = sanitized_origin or "Origin not specified"
                 dates = constraints.dates if constraints.dates else {}
                 depart_date = dates.get("depart", "")
                 return_date = dates.get("return")
@@ -324,7 +336,7 @@ class FlightAction(ActionModule):
 
                     if not depart_date:
                         raise ValueError("No departure date available for flight search")
-                    if not constraints.origin:
+                    if not sanitized_origin:
                         raise ValueError("No departure city or airport available for flight search")
                     if not constraints.destination:
                         raise ValueError("No destination available for flight search")

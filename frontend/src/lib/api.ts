@@ -31,6 +31,31 @@ export type SearchPrefill = {
 
 export type CreateRunOptions = {
   parentRunId?: string | null
+  origin?: string | null
+  departDate?: string | null
+  returnDate?: string | null
+}
+
+export type RunPreviewResponse = {
+  origin: string | null
+  destination: string | null
+  dates: {
+    depart?: string
+    return?: string
+  }
+  days: number | null
+  travelers: number | null
+  missing_fields: string[]
+}
+
+export type UserPreferencesResponse = {
+  preferences: Record<string, string>
+  home_city: string | null
+  trips_count: number
+}
+
+export function getUtcTodayIso(): string {
+  return new Date().toISOString().slice(0, 10)
 }
 
 export class ApiHttpError extends Error {
@@ -95,6 +120,15 @@ export async function createRun(
   }
   if (options?.parentRunId) {
     bodyPayload.parent_run_id = options.parentRunId
+  }
+  if (options?.origin?.trim()) {
+    bodyPayload.origin = options.origin.trim()
+  }
+  if (options?.departDate?.trim()) {
+    bodyPayload.depart_date = options.departDate.trim()
+  }
+  if (options?.returnDate?.trim()) {
+    bodyPayload.return_date = options.returnDate.trim()
   }
 
   const resp = await fetch(`${API_URL}/runs`, {
@@ -359,4 +393,88 @@ export async function markCrossSellPrompted(runId: string): Promise<{
     run_id: string
     cross_sell_prompted: boolean
   }
+}
+
+export async function previewRun(params: {
+  prompt: string
+  mode?: BookingMode
+  departDate?: string | null
+  returnDate?: string | null
+}): Promise<RunPreviewResponse> {
+  const token = await getAuthToken()
+  if (!token) {
+    throw new Error('Authentication required')
+  }
+
+  const body: Record<string, unknown> = {
+    prompt: params.prompt,
+    mode: params.mode ?? 'full',
+  }
+  if (params.departDate?.trim()) {
+    body.depart_date = params.departDate.trim()
+  }
+  if (params.returnDate?.trim()) {
+    body.return_date = params.returnDate.trim()
+  }
+
+  const resp = await fetch(`${API_URL}/runs/preview`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  })
+
+  if (!resp.ok) {
+    const text = await resp.text()
+    throw new ApiHttpError(resp.status, text)
+  }
+
+  return (await resp.json()) as RunPreviewResponse
+}
+
+export async function getUserPreferences(): Promise<UserPreferencesResponse> {
+  const token = await getAuthToken()
+  if (!token) {
+    throw new Error('Authentication required')
+  }
+
+  const resp = await fetch(`${API_URL}/users/me/preferences`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  if (!resp.ok) {
+    const text = await resp.text()
+    throw new ApiHttpError(resp.status, text)
+  }
+
+  return (await resp.json()) as UserPreferencesResponse
+}
+
+export async function updateHomeCity(homeCity: string | null): Promise<{ home_city: string | null }> {
+  const token = await getAuthToken()
+  if (!token) {
+    throw new Error('Authentication required')
+  }
+
+  const resp = await fetch(`${API_URL}/users/me/preferences`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      home_city: homeCity?.trim() ? homeCity.trim() : null,
+    }),
+  })
+
+  if (!resp.ok) {
+    const text = await resp.text()
+    throw new ApiHttpError(resp.status, text)
+  }
+
+  return (await resp.json()) as { home_city: string | null }
 }
