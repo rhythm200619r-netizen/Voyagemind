@@ -1,12 +1,32 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+
+import type { SearchPrefill } from '../lib/api'
 
 type SearchMode = 'flights' | 'stays'
 
 type Props = {
   defaultMode?: SearchMode
   modes?: SearchMode[]
+  initialValues?: SearchPrefill
   onSearch: (params: { mode: SearchMode; prompt: string }) => void
   isLoading?: boolean
+}
+
+function resolvePrefill(initialValues?: SearchPrefill) {
+  const travelers =
+    typeof initialValues?.travelers === 'number' && Number.isFinite(initialValues.travelers) && initialValues.travelers >= 1
+      ? Math.min(9, Math.round(initialValues.travelers))
+      : 2
+
+  return {
+    from: initialValues?.from?.trim() ?? '',
+    to: initialValues?.to?.trim() ?? '',
+    departDate: initialValues?.departDate ?? initialValues?.dates?.depart ?? '',
+    returnDate: initialValues?.returnDate ?? initialValues?.dates?.return ?? '',
+    checkIn: initialValues?.checkIn ?? initialValues?.departDate ?? initialValues?.dates?.checkIn ?? initialValues?.dates?.depart ?? '',
+    checkOut: initialValues?.checkOut ?? initialValues?.returnDate ?? initialValues?.dates?.checkOut ?? initialValues?.dates?.return ?? '',
+    travelers,
+  }
 }
 
 function tabClass(isActive: boolean) {
@@ -15,20 +35,33 @@ function tabClass(isActive: boolean) {
     : 'rounded-xl border border-transparent px-3.5 py-2 text-sm font-semibold text-[color:var(--body-muted)] hover:border-[var(--surface-border)] hover:bg-[var(--surface-soft)] hover:text-[color:var(--page-text)]'
 }
 
-export default function SearchCard({ defaultMode = 'flights', modes, onSearch, isLoading }: Props) {
+export default function SearchCard({ defaultMode = 'flights', modes, initialValues, onSearch, isLoading }: Props) {
   const availableModes = (modes && modes.length ? modes : ['flights', 'stays']) as SearchMode[]
   const initialMode: SearchMode = availableModes.includes(defaultMode) ? defaultMode : availableModes[0] ?? 'flights'
+  const initialPrefill = resolvePrefill(initialValues)
 
   const [mode, setMode] = useState<SearchMode>(initialMode)
-  const [fromCity, setFromCity] = useState('')
-  const [toCity, setToCity] = useState('')
-  const [departDate, setDepartDate] = useState('')
-  const [returnDate, setReturnDate] = useState('')
-  const [checkIn, setCheckIn] = useState('')
-  const [checkOut, setCheckOut] = useState('')
-  const [travelers, setTravelers] = useState(2)
+  const [fromCity, setFromCity] = useState(initialPrefill.from)
+  const [toCity, setToCity] = useState(initialPrefill.to)
+  const [departDate, setDepartDate] = useState(initialPrefill.departDate)
+  const [returnDate, setReturnDate] = useState(initialPrefill.returnDate)
+  const [checkIn, setCheckIn] = useState(initialPrefill.checkIn)
+  const [checkOut, setCheckOut] = useState(initialPrefill.checkOut)
+  const [travelers, setTravelers] = useState(initialPrefill.travelers)
   const [budget, setBudget] = useState('')
   const [interests, setInterests] = useState('food, museums')
+
+  useEffect(() => {
+    if (!initialValues) return
+    const next = resolvePrefill(initialValues)
+    setFromCity(next.from)
+    setToCity(next.to)
+    setDepartDate(next.departDate)
+    setReturnDate(next.returnDate)
+    setCheckIn(next.checkIn)
+    setCheckOut(next.checkOut)
+    setTravelers(next.travelers)
+  }, [initialValues])
 
   const missingFields = useMemo(() => {
     const missing: string[] = []

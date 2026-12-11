@@ -1,16 +1,21 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 
 import { useAuth } from '../auth/AuthContext'
 import SearchCard from '../components/SearchCard'
-import { createRun } from '../lib/api'
+import { createRun, CreateRunConflictError, type SearchPrefill } from '../lib/api'
 import { supabase, supabaseConfigError } from '../supabase'
 
 export default function StaysPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const { user } = useAuth()
   const [isStarting, setIsStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const prefill = (location.state as SearchPrefill | null) ?? undefined
+  const parentRunId =
+    typeof prefill?.parentRunId === 'string' && prefill.parentRunId.trim() ? prefill.parentRunId.trim() : null
 
   async function handleSearch(params: { mode: 'flights' | 'stays'; prompt: string }) {
     if (!user) {
@@ -27,9 +32,19 @@ export default function StaysPage() {
     setError(null)
 
     try {
-      const data = await createRun(params.prompt, null, null, 'stays')
+      const data = await createRun(
+        params.prompt,
+        null,
+        null,
+        'stays',
+        parentRunId ? { parentRunId } : undefined,
+      )
       navigate(`/trips/${data.run_id}`)
     } catch (e) {
+      if (e instanceof CreateRunConflictError) {
+        navigate(`/trips/${e.linkedRunId}`)
+        return
+      }
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setIsStarting(false)
@@ -47,7 +62,13 @@ export default function StaysPage() {
       </section>
 
       <div className="theme-surface-strong rounded-3xl border p-4 sm:p-6 shadow-[0_18px_45px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_45px_rgba(0,0,0,0.3)]">
-        <SearchCard modes={['stays']} defaultMode="stays" onSearch={handleSearch} isLoading={isStarting} />
+        <SearchCard
+          modes={['stays']}
+          defaultMode="stays"
+          initialValues={prefill}
+          onSearch={handleSearch}
+          isLoading={isStarting}
+        />
         {error ? <div className="vm-alert-error mt-4 p-3 text-sm">{error}</div> : null}
       </div>
     </div>

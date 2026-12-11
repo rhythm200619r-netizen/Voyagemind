@@ -12,6 +12,37 @@ async function getAuthToken() {
 
 export type BookingMode = 'flights' | 'stays' | 'full'
 
+export type SearchPrefill = {
+  from?: string | null
+  to?: string | null
+  departDate?: string | null
+  returnDate?: string | null
+  checkIn?: string | null
+  checkOut?: string | null
+  travelers?: number | null
+  dates?: {
+    depart?: string | null
+    return?: string | null
+    checkIn?: string | null
+    checkOut?: string | null
+  } | null
+  parentRunId?: string | null
+}
+
+export type CreateRunOptions = {
+  parentRunId?: string | null
+}
+
+export class CreateRunConflictError extends Error {
+  linkedRunId: string
+
+  constructor(message: string, linkedRunId: string) {
+    super(message)
+    this.name = 'CreateRunConflictError'
+    this.linkedRunId = linkedRunId
+  }
+}
+
 export function normalizeBookingMode(value: unknown): BookingMode {
   if (value === 'flights' || value === 'stays' || value === 'full') {
     return value
@@ -24,6 +55,7 @@ export async function createRun(
   budget?: number | string | null,
   orchestratorPersona?: string | null,
   mode: BookingMode = 'full',
+  options?: CreateRunOptions,
 ): Promise<{ run_id: string }> {
   let finalPrompt = prompt.trim()
   if (budget) {
@@ -39,21 +71,39 @@ export async function createRun(
     throw new Error('Please log in to create and save trips.')
   }
 
+  const bodyPayload: Record<string, unknown> = {
+    prompt: finalPrompt,
+    orchestrator_persona: orchestratorPersona ?? null,
+    mode,
+  }
+  if (options?.parentRunId) {
+    bodyPayload.parent_run_id = options.parentRunId
+  }
+
   const resp = await fetch(`${API_URL}/runs`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({
-      prompt: finalPrompt,
-      orchestrator_persona: orchestratorPersona ?? null,
-      mode,
-    }),
+    body: JSON.stringify(bodyPayload),
   })
 
   if (!resp.ok) {
     const text = await resp.text()
+    if (resp.status === 409) {
+      try {
+        const parsed = JSON.parse(text) as { detail?: string; linked_run_id?: string }
+        if (typeof parsed.linked_run_id === 'string' && parsed.linked_run_id.trim()) {
+          throw new CreateRunConflictError(
+            parsed.detail ?? 'This trip already has a linked run.',
+            parsed.linked_run_id.trim(),
+          )
+        }
+      } catch (err) {
+        if (err instanceof CreateRunConflictError) throw err
+      }
+    }
     throw new Error(`API error: ${resp.status} ${text}`)
   }
 
@@ -258,5 +308,32 @@ export async function bookRun(
     booked_at?: string | null
     flight_offer_id: string | null
     hotel_offer_id: string | null
+  }
+}
+
+export async function markCrossSellPrompted(runId: string): Promise<{
+  run_id: string
+  cross_sell_prompted: boolean
+}> {
+  const token = await getAuthToken()
+  if (!token) {
+    throw new Error('Please log in to update trip state.')
+  }
+
+  const resp = await fetch(`${API_URL}/runs/${runId}/cross-sell-prompted`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  if (!resp.ok) {
+    const text = await resp.text()
+    throw new Error(`API error: ${resp.status} ${text}`)
+  }
+
+  return (await resp.json()) as {
+    run_id: string
+    cross_sell_prompted: boolean
   }
 }

@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.agents.action.flight_action import _estimated_flights
@@ -50,11 +51,17 @@ class CreateRunRequest(BaseModel):
     user_id: str | None = None
     orchestrator_persona: str | None = None
     mode: BookingMode | None = None
+    parent_run_id: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class CreateRunResponse(BaseModel):
     run_id: str
+
+
+class CrossSellPromptedResponse(BaseModel):
+    run_id: str
+    cross_sell_prompted: bool
 
 
 class RegisterRequest(BaseModel):
@@ -320,12 +327,17 @@ def register_user(req: RegisterRequest) -> RegisterResponse:
     return RegisterResponse(user_id=str(user_id))
 
 
+def _merge_run_metadata(existing: Any, patch: dict[str, Any]) -> dict[str, Any]:
+    base = dict(existing) if isinstance(existing, dict) else {}
+    return {**base, **patch}
+
+
 @app.post("/runs", response_model=CreateRunResponse)
 def create_run(
     req: CreateRunRequest,
     background: BackgroundTasks,
     authorization: str | None = Header(default=None),
-) -> CreateRunResponse:
+) -> CreateRunResponse | JSONResponse:
     user_id = _get_user_id_from_auth_header(authorization)
 
     if req.user_id and req.user_id != user_id:
@@ -338,7 +350,48 @@ def create_run(
 
     raw_mode = req.mode if req.mode is not None else req.metadata.get("mode")
     run_mode = normalize_run_mode(raw_mode).value
-    metadata = {**(req.metadata or {}), "mode": run_mode}
+
+    raw_parent_id = req.parent_run_id if req.parent_run_id is not None else req.metadata.get("parent_run_id")
+    parent_run_id = raw_parent_id.strip() if isinstance(raw_parent_id, str) and raw_parent_id.strip() else None
+
+    parent_metadata: dict[str, Any] | None = None
+    if parent_run_id:
+        parent_res = (
+            supabase.table("agent_runs")
+            .select("id,user_id,metadata")
+            .eq("id", parent_run_id)
+            .maybe_single()
+            .execute()
+        )
+        if not parent_res.data:
+            raise HTTPException(status_code=404, detail="Parent run not found")
+        parent_row = parent_res.data
+        if parent_row.get("user_id") != user_id:
+            raise HTTPException(status_code=403, detail="Parent run does not belong to your account")
+
+        parent_metadata = dict(parent_row.get("metadata")) if isinstance(parent_row.get("metadata"), dict) else {}
+        parent_mode = normalize_run_mode(parent_metadata.get("mode")).value
+
+        if (parent_mode, run_mode) not in {("flights", "stays"), ("stays", "flights")}:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot link {run_mode} run to {parent_mode} parent run; modes must complement each other",
+            )
+
+        existing_linked_id = parent_metadata.get("linked_run_id")
+        if isinstance(existing_linked_id, str) and existing_linked_id.strip():
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "detail": "Parent run already has a linked run",
+                    "linked_run_id": existing_linked_id.strip(),
+                },
+            )
+
+    metadata_patch: dict[str, Any] = {"mode": run_mode}
+    if parent_run_id:
+        metadata_patch["parent_run_id"] = parent_run_id
+    metadata = _merge_run_metadata(req.metadata, metadata_patch)
 
     insert_payload: dict[str, Any] = {
         "prompt": req.prompt,
@@ -354,6 +407,19 @@ def create_run(
         raise HTTPException(status_code=500, detail="Failed to create run")
 
     run_id = created.data[0]["id"]
+
+    if parent_run_id and parent_metadata is not None:
+        updated_parent_metadata = _merge_run_metadata(
+            parent_metadata,
+            {"linked_run_id": run_id, "cross_sell_prompted": True},
+        )
+        (
+            supabase.table("agent_runs")
+            .update({"metadata": updated_parent_metadata})
+            .eq("id", parent_run_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
 
     async def safe_runner(
         supabase_client: Any,
@@ -653,6 +719,44 @@ def book_run(
         flight_offer_id=selected_flight_id,
         hotel_offer_id=selected_hotel_id,
     )
+
+
+@app.post("/runs/{run_id}/cross-sell-prompted", response_model=CrossSellPromptedResponse)
+def mark_cross_sell_prompted(
+    run_id: str,
+    authorization: str | None = Header(default=None),
+) -> CrossSellPromptedResponse:
+    user_id = _get_user_id_from_auth_header(authorization)
+
+    try:
+        supabase = get_supabase_admin_client()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    run_res = (
+        supabase.table("agent_runs")
+        .select("id,user_id,metadata")
+        .eq("id", run_id)
+        .maybe_single()
+        .execute()
+    )
+    if not run_res.data:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    run_row = run_res.data
+    if run_row.get("user_id") != user_id:
+        raise HTTPException(status_code=403, detail="You can only update your own runs")
+
+    updated_metadata = _merge_run_metadata(run_row.get("metadata"), {"cross_sell_prompted": True})
+    (
+        supabase.table("agent_runs")
+        .update({"metadata": updated_metadata})
+        .eq("id", run_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+
+    return CrossSellPromptedResponse(run_id=run_id, cross_sell_prompted=True)
 
 
 @app.get("/runs")

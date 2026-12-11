@@ -1,10 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RealtimeChannel } from '@supabase/supabase-js'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { useAuth } from '../auth/AuthContext'
 import AgentEventFeed from '../components/AgentEventFeed'
-import { bookRun, getRun, getRunOffers, normalizeBookingMode, type BookingMode } from '../lib/api'
+import CrossSellModal from '../components/CrossSellModal'
+import {
+  bookRun,
+  createRun,
+  CreateRunConflictError,
+  getRun,
+  getRunOffers,
+  markCrossSellPrompted,
+  normalizeBookingMode,
+  type BookingMode,
+} from '../lib/api'
 import { supabase, supabaseConfigError } from '../supabase'
 import { formatBudgetDisplay, type AgentEvent } from '../lib/agentEvents'
 
@@ -67,6 +77,10 @@ type InsertPayload<T> = {
   new: T
 }
 
+function asNonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
 function formatErrorMessage(value: unknown) {
   if (value instanceof Error) return value.message
   if (typeof value === 'string') return value
@@ -98,10 +112,12 @@ const agentDescriptions: Record<string, string> = {
 
 export default function TripDetailsPage() {
   const { user } = useAuth()
+  const navigate = useNavigate()
   const params = useParams<{ runId: string }>()
   const runId = params.runId ?? ''
 
   const [run, setRun] = useState<AgentRunRow | null>(null)
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'not_found'>('loading')
   const [events, setEvents] = useState<AgentEvent[]>([])
   const [offers, setOffers] = useState<RunOffers | null>(null)
   const [offersError, setOffersError] = useState<string | null>(null)
@@ -110,7 +126,9 @@ export default function TripDetailsPage() {
   const [bookingError, setBookingError] = useState<string | null>(null)
   const [bookingMessage, setBookingMessage] = useState<string | null>(null)
   const [isBooking, setIsBooking] = useState(false)
-  const [isLoading, setIsLoading] = useState(false)
+  const [isCrossSellOpen, setIsCrossSellOpen] = useState(false)
+  const [isCrossSellBusy, setIsCrossSellBusy] = useState(false)
+  const [crossSellError, setCrossSellError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const channelRef = useRef<RealtimeChannel | null>(null)
@@ -136,24 +154,30 @@ export default function TripDetailsPage() {
     let intervalId: number | undefined
 
     async function load() {
-      if (!runId) return
+      if (!runId) {
+        setLoadState('not_found')
+        return
+      }
       if (!canRead) {
         setError(supabaseConfigError ?? 'Supabase client is not configured')
+        setLoadState('not_found')
         return
       }
       if (!user) {
         setRun(null)
         setEvents([])
+        setLoadState('not_found')
         return
       }
 
       const sb = supabase
       if (!sb) {
         setError('Supabase client is not configured')
+        setLoadState('not_found')
         return
       }
 
-      setIsLoading(true)
+      setLoadState('loading')
       setError(null)
       setRun(null)
       setEvents([])
@@ -163,6 +187,9 @@ export default function TripDetailsPage() {
       setSelectedHotelOfferId(null)
       setBookingError(null)
       setBookingMessage(null)
+      setIsCrossSellOpen(false)
+      setIsCrossSellBusy(false)
+      setCrossSellError(null)
 
       if (channelRef.current) {
         await sb.removeChannel(channelRef.current)
@@ -178,7 +205,9 @@ export default function TripDetailsPage() {
 
       const fetchRunAndEvents = async () => {
         const foundRun = (await getRun(runId)) as AgentRunRow
+        if (cancelled) return
         setRun(foundRun)
+        setLoadState(foundRun ? 'ready' : 'not_found')
         setSelectedFlightOfferId(foundRun.selected_flight_offer_id ?? null)
         setSelectedHotelOfferId(foundRun.selected_hotel_offer_id ?? null)
         if (!foundRun) {
@@ -220,6 +249,7 @@ export default function TripDetailsPage() {
         if (!runLookup.data?.length) {
           setRun(null)
           setEvents([])
+          setLoadState('not_found')
           return
         }
 
@@ -268,8 +298,7 @@ export default function TripDetailsPage() {
         }, 1200)
       } catch (e) {
         setError(formatErrorMessage(e))
-      } finally {
-        setIsLoading(false)
+        setLoadState((prev) => (prev === 'ready' ? 'ready' : 'not_found'))
       }
     }
 
@@ -289,6 +318,56 @@ export default function TripDetailsPage() {
     (!showFlights || Boolean(selectedFlightOfferId)) && (!showHotels || Boolean(selectedHotelOfferId))
   const selectedFlightOffer = offers?.flight_offers.find((offer) => offer.id === selectedFlightOfferId) ?? null
   const selectedHotelOffer = offers?.hotel_offers.find((offer) => offer.id === selectedHotelOfferId) ?? null
+
+  const profilingEvent = [...events].reverse().find((ev) => ev.event_type === 'profiling_complete' && ev.payload)
+  const profilingPayload = profilingEvent?.payload as Record<string, unknown> | undefined
+  const profilingDates =
+    profilingPayload?.dates && typeof profilingPayload.dates === 'object'
+      ? (profilingPayload.dates as Record<string, unknown>)
+      : undefined
+  const resultEvent = [...events].reverse().find((ev) => ev.event_type === 'result' && ev.payload)
+  const resultPayload = resultEvent?.payload as Record<string, unknown> | undefined
+
+  const crossSellDestination =
+    asNonEmptyString(profilingPayload?.destination) ??
+    asNonEmptyString(selectedFlightOffer?.destination) ??
+    asNonEmptyString(selectedHotelOffer?.city) ??
+    asNonEmptyString(resultPayload?.destination) ??
+    asNonEmptyString(offers?.flight_offers[0]?.destination) ??
+    asNonEmptyString(offers?.hotel_offers[0]?.city)
+
+  const crossSellDepartDate =
+    asNonEmptyString(profilingDates?.depart) ??
+    asNonEmptyString(profilingDates?.check_in) ??
+    asNonEmptyString(selectedFlightOffer?.depart_date) ??
+    asNonEmptyString(selectedHotelOffer?.check_in) ??
+    asNonEmptyString(offers?.flight_offers[0]?.depart_date) ??
+    asNonEmptyString(offers?.hotel_offers[0]?.check_in)
+
+  const crossSellReturnDate =
+    asNonEmptyString(profilingDates?.return) ??
+    asNonEmptyString(profilingDates?.check_out) ??
+    asNonEmptyString(selectedFlightOffer?.return_date) ??
+    asNonEmptyString(selectedHotelOffer?.check_out) ??
+    asNonEmptyString(offers?.flight_offers[0]?.return_date) ??
+    asNonEmptyString(offers?.hotel_offers[0]?.check_out)
+
+  const rawTravelers = profilingPayload?.travelers
+  const crossSellTravelers =
+    typeof rawTravelers === 'number' && Number.isFinite(rawTravelers) && rawTravelers >= 1
+      ? Math.round(rawTravelers)
+      : 1
+
+  const crossSellDateSummary = [
+    crossSellDepartDate && crossSellReturnDate
+      ? `${crossSellDepartDate} → ${crossSellReturnDate}`
+      : crossSellDepartDate
+        ? `Check-in ${crossSellDepartDate}`
+        : null,
+    `${crossSellTravelers} ${bookingMode === 'flights' ? 'guest' : 'traveler'}${crossSellTravelers === 1 ? '' : 's'}`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   const budgetEvent = [...events]
     .reverse()
@@ -360,12 +439,154 @@ export default function TripDetailsPage() {
       setSelectedFlightOfferId(result.flight_offer_id)
       setSelectedHotelOfferId(result.hotel_offer_id)
       setBookingMessage('Trip booked successfully. My Trips will now show this booking only.')
+
+      const alreadyPrompted = Boolean(run.metadata?.cross_sell_prompted)
+      const alreadyLinked = Boolean(
+        asNonEmptyString(run.metadata?.linked_run_id) || asNonEmptyString(run.metadata?.parent_run_id),
+      )
+      if ((bookingMode === 'flights' || bookingMode === 'stays') && !alreadyPrompted && !alreadyLinked) {
+        setCrossSellError(null)
+        setIsCrossSellOpen(true)
+      }
     } catch (e) {
       setBookingError(formatErrorMessage(e))
     } finally {
       setIsBooking(false)
     }
   }
+
+  const handleDismissCrossSell = useCallback(async () => {
+    if (!run || isCrossSellBusy) return
+    setIsCrossSellBusy(true)
+    setCrossSellError(null)
+    try {
+      await markCrossSellPrompted(runId)
+      setRun((prev) =>
+        prev
+          ? {
+              ...prev,
+              metadata: { ...(prev.metadata ?? {}), cross_sell_prompted: true },
+            }
+          : prev,
+      )
+      setIsCrossSellOpen(false)
+    } catch (e) {
+      setCrossSellError(formatErrorMessage(e))
+    } finally {
+      setIsCrossSellBusy(false)
+    }
+  }, [isCrossSellBusy, run, runId])
+
+  const handleAcceptCrossSell = useCallback(async () => {
+    if (!run || isCrossSellBusy) return
+
+    const existingLinkedId = asNonEmptyString(run.metadata?.linked_run_id)
+    if (existingLinkedId) {
+      setIsCrossSellOpen(false)
+      navigate(`/trips/${existingLinkedId}`)
+      return
+    }
+
+    setIsCrossSellBusy(true)
+    setCrossSellError(null)
+
+    try {
+      if (bookingMode === 'flights') {
+        if (crossSellDestination && crossSellDepartDate && crossSellReturnDate) {
+          const staysPrompt = `Find stays in ${crossSellDestination} check-in ${crossSellDepartDate} check-out ${crossSellReturnDate} for ${crossSellTravelers} guests`
+          const created = await createRun(staysPrompt, null, null, 'stays', { parentRunId: runId })
+          setRun((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  metadata: {
+                    ...(prev.metadata ?? {}),
+                    linked_run_id: created.run_id,
+                    cross_sell_prompted: true,
+                  },
+                }
+              : prev,
+          )
+          setIsCrossSellOpen(false)
+          navigate(`/trips/${created.run_id}`)
+          return
+        }
+
+        await markCrossSellPrompted(runId)
+        setRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                metadata: { ...(prev.metadata ?? {}), cross_sell_prompted: true },
+              }
+            : prev,
+        )
+        setIsCrossSellOpen(false)
+        navigate('/stays', {
+          state: {
+            to: crossSellDestination ?? '',
+            checkIn: crossSellDepartDate ?? '',
+            travelers: crossSellTravelers,
+            parentRunId: runId,
+          },
+        })
+        return
+      }
+
+      if (bookingMode === 'stays') {
+        await markCrossSellPrompted(runId)
+        setRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                metadata: { ...(prev.metadata ?? {}), cross_sell_prompted: true },
+              }
+            : prev,
+        )
+        setIsCrossSellOpen(false)
+        navigate('/flights', {
+          state: {
+            to: crossSellDestination ?? '',
+            departDate: crossSellDepartDate ?? '',
+            returnDate: crossSellReturnDate ?? '',
+            travelers: crossSellTravelers,
+            parentRunId: runId,
+          },
+        })
+      }
+    } catch (e) {
+      if (e instanceof CreateRunConflictError) {
+        setRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                metadata: {
+                  ...(prev.metadata ?? {}),
+                  linked_run_id: e.linkedRunId,
+                  cross_sell_prompted: true,
+                },
+              }
+            : prev,
+        )
+        setIsCrossSellOpen(false)
+        navigate(`/trips/${e.linkedRunId}`)
+        return
+      }
+      setCrossSellError(formatErrorMessage(e))
+    } finally {
+      setIsCrossSellBusy(false)
+    }
+  }, [
+    bookingMode,
+    crossSellDepartDate,
+    crossSellDestination,
+    crossSellReturnDate,
+    crossSellTravelers,
+    isCrossSellBusy,
+    navigate,
+    run,
+    runId,
+  ])
 
   function renderFlightCard(offer: RunOffers['flight_offers'][number]) {
     const payload = offer.raw_payload as Record<string, unknown>
@@ -516,19 +737,27 @@ export default function TripDetailsPage() {
           </Link>
         </div>
         <div className="text-sm text-[color:var(--body-muted)]">
-          {bookingMode === 'flights'
-            ? 'Compare flight options and lock your booking.'
-            : bookingMode === 'stays'
-              ? 'Review the itinerary, compare stay options, and lock your booking.'
-              : 'Review the itinerary, compare options, and lock your booking.'}
+          {!run
+            ? loadState === 'loading'
+              ? 'Loading trip details...'
+              : 'Trip details unavailable.'
+            : bookingMode === 'flights'
+              ? 'Compare flight options and lock your booking.'
+              : bookingMode === 'stays'
+                ? 'Review the itinerary, compare stay options, and lock your booking.'
+                : 'Review the itinerary, compare options, and lock your booking.'}
         </div>
       </section>
 
       {error ? <div className="vm-alert-error p-3 text-sm">{error}</div> : null}
 
       <section className="theme-surface-strong grid gap-3 rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)] transition hover:border-blue-400/40 dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
-        {isLoading ? (
-          <div className="text-sm text-[color:var(--body-muted)]">Loading...</div>
+        {loadState === 'loading' && !run ? (
+          <div className="grid gap-2.5 animate-pulse" aria-label="Loading trip request">
+            <div className="h-3 w-28 rounded bg-slate-200 dark:bg-slate-700" />
+            <div className="h-4 w-3/4 rounded bg-slate-200 dark:bg-slate-700" />
+            <div className="h-3 w-1/2 rounded bg-slate-200 dark:bg-slate-700" />
+          </div>
         ) : run ? (
           <>
             <div className="font-mono text-xs font-semibold uppercase tracking-[0.22em] text-blue-600 dark:text-blue-400">
@@ -546,25 +775,41 @@ export default function TripDetailsPage() {
         )}
       </section>
 
-      <details className="theme-surface-strong rounded-3xl border shadow-[0_10px_28px_rgba(15,23,42,0.05)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.25)]">
-        <summary className="cursor-pointer list-none p-5 text-sm font-semibold text-[color:var(--page-text)]">
-          Planning progress
-          <span className="ml-3 font-mono text-xs font-normal text-[color:var(--body-muted)]">
-            {run && (run.status === 'running' || run.status === 'queued') ? 'Preparing now' : 'View preparation steps'}
-          </span>
-        </summary>
+      {run ? (
+        <details className="theme-surface-strong rounded-3xl border shadow-[0_10px_28px_rgba(15,23,42,0.05)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.25)]">
+          <summary className="cursor-pointer list-none p-5 text-sm font-semibold text-[color:var(--page-text)]">
+            Planning progress
+            <span className="ml-3 font-mono text-xs font-normal text-[color:var(--body-muted)]">
+              {run.status === 'running' || run.status === 'queued' ? 'Preparing now' : 'View preparation steps'}
+            </span>
+          </summary>
 
-        <div className="border-t border-[var(--surface-border)] p-5">
-          <AgentEventFeed
-            events={events}
-            isStreaming={Boolean(run && (run.status === 'running' || run.status === 'queued'))}
-            agentDescriptions={agentDescriptions}
-          />
-          <div ref={bottomRef} />
-        </div>
-      </details>
+          <div className="border-t border-[var(--surface-border)] p-5">
+            <AgentEventFeed
+              events={events}
+              isStreaming={Boolean(run.status === 'running' || run.status === 'queued')}
+              agentDescriptions={agentDescriptions}
+            />
+            <div ref={bottomRef} />
+          </div>
+        </details>
+      ) : null}
 
-      <section className="theme-surface-strong grid gap-4 rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
+      {loadState === 'loading' && !run ? (
+        <section
+          aria-label="Loading trip options"
+          className="theme-surface-strong grid gap-4 rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)] animate-pulse"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="h-5 w-44 rounded bg-slate-200 dark:bg-slate-700" />
+            <div className="h-3 w-36 rounded bg-slate-200 dark:bg-slate-700" />
+          </div>
+          <div className="h-24 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)]" />
+          <div className="h-20 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)]" />
+          <div className="h-20 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)]" />
+        </section>
+      ) : run ? (
+        <section className="theme-surface-strong grid gap-4 rounded-3xl border p-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.28)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="display text-lg font-bold text-[color:var(--page-text)]">
             {bookingMode === 'flights'
@@ -722,6 +967,20 @@ export default function TripDetailsPage() {
           <div className="text-sm text-[color:var(--body-muted)]">Options will appear here as soon as planning finishes.</div>
         )}
       </section>
+      ) : null}
+
+      {bookingMode === 'flights' || bookingMode === 'stays' ? (
+        <CrossSellModal
+          isOpen={isCrossSellOpen}
+          mode={bookingMode}
+          destination={crossSellDestination}
+          dateSummary={crossSellDateSummary}
+          isBusy={isCrossSellBusy}
+          error={crossSellError}
+          onAccept={handleAcceptCrossSell}
+          onDismiss={handleDismissCrossSell}
+        />
+      ) : null}
     </div>
   )
 }

@@ -71,6 +71,14 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
+function asNonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function getLinkedRunId(run: AgentRunRow): string | null {
+  return asNonEmptyString(run.metadata?.linked_run_id) ?? asNonEmptyString(run.metadata?.parent_run_id)
+}
+
 function ModeBadge({ mode }: { mode: unknown }) {
   const normalized = normalizeBookingMode(mode)
   const label = normalized === 'flights' ? 'Flight' : normalized === 'stays' ? 'Stay' : 'Full trip'
@@ -93,6 +101,7 @@ function ModeBadge({ mode }: { mode: unknown }) {
 export default function MyTripsPage() {
   const { user } = useAuth()
   const [runs, setRuns] = useState<AgentRunRow[]>([])
+  const [bookedIds, setBookedIds] = useState<Set<string>>(() => new Set())
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -130,7 +139,34 @@ export default function MyTripsPage() {
           .limit(20)
 
         if (fetchErr) throw fetchErr
-        setRuns((data ?? []) as AgentRunRow[])
+        const loadedRuns = (data ?? []) as AgentRunRow[]
+        const nextBookedIds = new Set(loadedRuns.map((r) => r.id))
+
+        const missingLinkedIds = Array.from(
+          new Set(
+            loadedRuns
+              .map((r) => getLinkedRunId(r))
+              .filter((id): id is string => Boolean(id && !nextBookedIds.has(id))),
+          ),
+        )
+
+        if (missingLinkedIds.length > 0) {
+          const { data: linkedRows } = await sb
+            .from('agent_runs')
+            .select('id')
+            .eq('user_id', user.id)
+            .eq('booked', true)
+            .in('id', missingLinkedIds)
+
+          for (const row of linkedRows ?? []) {
+            if (typeof row.id === 'string') {
+              nextBookedIds.add(row.id)
+            }
+          }
+        }
+
+        setBookedIds(nextBookedIds)
+        setRuns(loadedRuns)
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
       } finally {
@@ -163,39 +199,65 @@ export default function MyTripsPage() {
             No booked trips yet.
           </div>
         ) : (
-          sorted.map((run) => (
-            <motion.div key={run.id} variants={itemVariants}>
-              <TripCard3D className="h-full">
-                <div className="theme-surface-strong rounded-3xl border p-5 shadow-[0_14px_40px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.3)]">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="min-w-0 space-y-3">
-                      <Tooltip label={run.prompt} placement="top">
-                        <div className="display truncate text-base font-semibold text-[color:var(--page-text)]">{run.prompt}</div>
-                      </Tooltip>
+          sorted.map((run) => {
+            const linkedRunId = getLinkedRunId(run)
+            const hasBookedLink = Boolean(linkedRunId && bookedIds.has(linkedRunId))
+            const normalizedMode = normalizeBookingMode(run.metadata?.mode)
+            const linkedLabel =
+              normalizedMode === 'flights'
+                ? 'View linked stay'
+                : normalizedMode === 'stays'
+                  ? 'View linked flight'
+                  : 'View linked trip'
 
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-[color:var(--body-muted)]">
-                        <span className="font-mono">{new Date(run.created_at).toLocaleString()}</span>
-                        <ModeBadge mode={run.metadata?.mode} />
-                        <StatusBadge status={run.status} />
-                        <Tooltip label={run.id} placement="top">
-                          <span className="cursor-help font-mono text-[color:var(--page-text)] underline decoration-dotted decoration-blue-500/40 underline-offset-4">
-                            {run.id.slice(0, 8)}...
-                          </span>
+            return (
+              <motion.div key={run.id} variants={itemVariants}>
+                <TripCard3D className="h-full">
+                  <div className="theme-surface-strong rounded-3xl border p-5 shadow-[0_14px_40px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.3)]">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="min-w-0 space-y-3">
+                        <Tooltip label={run.prompt} placement="top">
+                          <div className="display truncate text-base font-semibold text-[color:var(--page-text)]">{run.prompt}</div>
                         </Tooltip>
-                      </div>
-                    </div>
 
-                    <Link
-                      to={`/trips/${run.id}`}
-                      className="vm-primary-button shrink-0 px-4 py-2 text-xs font-semibold"
-                    >
-                      Open
-                    </Link>
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-[color:var(--body-muted)]">
+                          <span className="font-mono">{new Date(run.created_at).toLocaleString()}</span>
+                          {hasBookedLink && linkedRunId ? (
+                            <>
+                              <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-indigo-700 dark:border-indigo-400/25 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                Flight + Stay
+                              </span>
+                              <Link
+                                to={`/trips/${linkedRunId}`}
+                                className="font-mono text-[11px] font-semibold text-blue-600 underline decoration-blue-600/30 underline-offset-4 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                              >
+                                {linkedLabel}
+                              </Link>
+                            </>
+                          ) : (
+                            <ModeBadge mode={run.metadata?.mode} />
+                          )}
+                          <StatusBadge status={run.status} />
+                          <Tooltip label={run.id} placement="top">
+                            <span className="cursor-help font-mono text-[color:var(--page-text)] underline decoration-dotted decoration-blue-500/40 underline-offset-4">
+                              {run.id.slice(0, 8)}...
+                            </span>
+                          </Tooltip>
+                        </div>
+                      </div>
+
+                      <Link
+                        to={`/trips/${run.id}`}
+                        className="vm-primary-button shrink-0 px-4 py-2 text-xs font-semibold"
+                      >
+                        Open
+                      </Link>
+                    </div>
                   </div>
-                </div>
-              </TripCard3D>
-            </motion.div>
-          ))
+                </TripCard3D>
+              </motion.div>
+            )
+          })
         )}
       </motion.div>
     </div>
