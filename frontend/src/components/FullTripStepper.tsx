@@ -17,6 +17,7 @@ type FullTripStepperProps = {
   maxItineraryRefreshes?: number
   isSelectingItinerary?: boolean
   isRefreshingItinerary?: boolean
+  isItineraryDegraded?: boolean
   itineraryError?: string | null
   isRunInProgress: boolean
   isBooking: boolean
@@ -71,6 +72,7 @@ export default function FullTripStepper({
   maxItineraryRefreshes = 5,
   isSelectingItinerary = false,
   isRefreshingItinerary = false,
+  isItineraryDegraded = false,
   itineraryError = null,
   isRunInProgress,
   isBooking,
@@ -305,7 +307,24 @@ export default function FullTripStepper({
             </div>
           ) : null}
 
-          {itineraryError ? (
+          {isItineraryDegraded && !isRunInProgress ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/70 bg-amber-50/80 p-3.5 text-sm text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/25 dark:text-amber-100"
+            >
+              <span>We couldn&apos;t generate multiple plans right now. Try again</span>
+              <button
+                type="button"
+                onClick={onRefreshItinerary}
+                disabled={isItineraryBusy || isBackendOffline}
+                className="rounded-xl border border-amber-400/60 bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-amber-900 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-900/40 dark:text-amber-100"
+              >
+                {isRefreshingItinerary ? 'Retrying…' : 'Try again'}
+              </button>
+            </div>
+          ) : null}
+
+          {itineraryError && !isItineraryDegraded ? (
             <div role="alert" className="vm-alert-error flex flex-wrap items-center justify-between gap-3 p-3.5 text-sm">
               <span>{itineraryError}</span>
               {!isRefreshCapped && !isBackendOffline && !isRunInProgress ? (

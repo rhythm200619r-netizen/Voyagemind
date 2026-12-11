@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.agents.memory.store import NON_TRAVEL_DNA_PREFERENCE_KEYS
-from app.agents.shared.llm_client import async_call_claude
+from app.agents.shared.llm_client import async_call_claude, get_last_llm_provider
 from app.agents.shared.prompt_templates import ITINERARY_ACTION_SYSTEM, ITINERARY_OPTIONS_SYSTEM
 
 logger = logging.getLogger(__name__)
@@ -337,6 +337,95 @@ class ItineraryGenerationResult:
     error_message: str | None = None
 
 
+async def generate_itinerary_options_sequential(
+    *,
+    run_id: str,
+    destination: str,
+    days: int,
+    interests: list[str],
+    budget_usd: int | None,
+    budget_amount: int | None,
+    budget_currency: str | None,
+    daily_budget: int | None,
+    travel_style: str,
+    travelers: int,
+    past_preferences: dict[str, str] | None = None,
+    relevant_memories: list[dict[str, Any]] | None = None,
+    avoid_titles: list[str] | None = None,
+    avoid_places: list[str] | None = None,
+    id_prefix: str | None = None,
+) -> ItineraryGenerationResult:
+    """Fallback strategy for smaller-TPM providers: generate 3 options via 3 compact sequential calls."""
+    target_days = max(1, days)
+    resolved_prefix = id_prefix or f"opt-{uuid4().hex[:6]}"
+    briefs = [
+        ("Relaxed", "Food-led"),
+        ("Balanced", "Culture-led"),
+        ("Packed", "Adventure-led"),
+    ]
+    collected: list[dict[str, Any]] = []
+    running_avoid_titles = list(avoid_titles or [])
+    running_avoid_places = list(avoid_places or [])
+    total_in = 0
+    total_out = 0
+    per_call_max_tokens = min(2400, 900 + target_days * 350)
+
+    for idx, (pace, theme) in enumerate(briefs, start=1):
+        base_prompt = _build_untrusted_user_prompt(
+            destination=destination,
+            days=target_days,
+            interests=interests,
+            budget_usd=budget_usd,
+            budget_amount=budget_amount,
+            budget_currency=budget_currency,
+            daily_budget=daily_budget,
+            travel_style=travel_style,
+            travelers=travelers,
+            past_preferences=past_preferences,
+            relevant_memories=relevant_memories,
+            avoid_titles=running_avoid_titles,
+            avoid_places=running_avoid_places,
+        )
+        single_brief = (
+            f"Generate ONLY 1 itinerary option (NOT 3) for pace='{pace}' and theme='{theme}'.\n"
+            f"Keep each day's morning/afternoon/evening/practical_tips to 1 concise sentence.\n"
+            f'Return strict JSON matching {{"option": {{"id": "{resolved_prefix}-{idx}", "title": "...", "pace": "{pace}", "theme": "{theme}", "summary": "...", "highlights": [...], "estimated_daily_cost": 150, "days": [...]}}}} '
+            f"with exactly {target_days} days.\n\n{base_prompt}"
+        )
+        parsed_json, in_tok, out_tok = await async_call_claude(
+            system_prompt=ITINERARY_OPTIONS_SYSTEM,
+            user_prompt=single_brief,
+            temperature=0.35,
+            max_tokens=per_call_max_tokens,
+        )
+        total_in += int(in_tok or 0)
+        total_out += int(out_tok or 0)
+        raw_opt = parsed_json.get("option") if isinstance(parsed_json, dict) else None
+        if not isinstance(raw_opt, dict):
+            raw_list = parsed_json.get("options") if isinstance(parsed_json, dict) else None
+            raw_opt = raw_list[0] if isinstance(raw_list, list) and raw_list and isinstance(raw_list[0], dict) else None
+        if not isinstance(raw_opt, dict):
+            raise ValueError(f"Sequential itinerary option {idx} returned invalid JSON")
+        collected.append(raw_opt)
+        if isinstance(raw_opt.get("title"), str) and raw_opt["title"].strip():
+            running_avoid_titles.append(raw_opt["title"].strip())
+        if isinstance(raw_opt.get("highlights"), list):
+            running_avoid_places.extend(str(h).strip() for h in raw_opt["highlights"][:3] if isinstance(h, str) and h.strip())
+
+    validated = validate_itinerary_options_payload(
+        {"options": collected},
+        target_days=target_days,
+        id_prefix=resolved_prefix,
+    )
+    return ItineraryGenerationResult(
+        options=validated,
+        used_fallback=False,
+        retry_count=1,
+        input_tokens=total_in,
+        output_tokens=total_out,
+    )
+
+
 async def generate_itinerary_options(
     *,
     run_id: str,
@@ -414,6 +503,37 @@ async def generate_itinerary_options(
                 "ITINERARY OPTIONS ATTEMPT FAILED | run_id=%s | attempt=%d | error_type=%s | days=%d",
                 run_id,
                 attempt + 1,
+                last_reason,
+                target_days,
+            )
+
+    if get_last_llm_provider() == "groq":
+        try:
+            seq_result = await generate_itinerary_options_sequential(
+                run_id=run_id,
+                destination=destination,
+                days=target_days,
+                interests=interests,
+                budget_usd=budget_usd,
+                budget_amount=budget_amount,
+                budget_currency=budget_currency,
+                daily_budget=daily_budget,
+                travel_style=travel_style,
+                travelers=travelers,
+                past_preferences=past_preferences,
+                relevant_memories=relevant_memories,
+                avoid_titles=avoid_titles,
+                avoid_places=avoid_places,
+                id_prefix=resolved_prefix,
+            )
+            seq_result.input_tokens += total_in
+            seq_result.output_tokens += total_out
+            return seq_result
+        except Exception as seq_exc:  # noqa: BLE001
+            last_reason = type(seq_exc).__name__
+            logger.warning(
+                "ITINERARY SEQUENTIAL FALLBACK FAILED | run_id=%s | error_type=%s | days=%d",
+                run_id,
                 last_reason,
                 target_days,
             )

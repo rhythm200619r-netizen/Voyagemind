@@ -118,6 +118,7 @@ async def run_orchestration(
                         "selected_itinerary_id": itinerary_artifact.payload.get("selected_itinerary_id")
                         or itinerary_options[0].get("id"),
                         "itinerary_refresh_count": 0,
+                        "itinerary_is_degraded": bool(itinerary_artifact.payload.get("used_fallback")),
                         "itinerary_previous_titles": itinerary_artifact.payload.get("itinerary_previous_titles")
                         or [opt.get("title") for opt in itinerary_options if isinstance(opt, dict) and opt.get("title")],
                     }

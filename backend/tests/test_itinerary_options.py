@@ -12,8 +12,10 @@ from app.agents.action.itinerary_action import ItineraryAction
 from app.agents.action.itinerary_options import (
     compute_itinerary_max_tokens,
     generate_itinerary_options,
+    generate_itinerary_options_sequential,
     validate_itinerary_options_payload,
 )
+from app.agents.shared.llm_client import _call_openai_compat
 from app.agents.shared.contracts import ExecutionPlan, RunContext, RunMode, TripConstraints, WorkingState
 from app.main import app, itinerary_refresh_rate_limiter
 from tests.test_booking_modes import _FakeMemoryStore, _FakeSupabase
@@ -357,3 +359,150 @@ def test_selection_and_booking_snapshot(monkeypatch: pytest.MonkeyPatch) -> None
     assert booked_meta["selected_itinerary_id"] == second_id
     assert booked_meta["booked_itinerary"]["id"] == second_id
     assert booked_meta["booked_itinerary"]["title"] == options[1]["title"]
+
+
+# ── 4. Groq TPM Cap, 429 Retry-After, Sequential & Degraded Retry ───────────
+
+
+@pytest.mark.asyncio
+async def test_groq_caps_max_tokens_and_honours_retry_after_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    posted_max_tokens: list[int] = []
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    class _FakeResp:
+        def __init__(self, status_code: int, headers: dict[str, str] | None = None, text: str = "") -> None:
+            self.status_code = status_code
+            self.headers = headers or {}
+            self.text = text
+            self.is_success = 200 <= status_code < 300
+
+        def json(self) -> dict[str, Any]:
+            return {}
+
+    async def fake_post(self: Any, url: str, headers: dict[str, str], json: dict[str, Any]) -> _FakeResp:
+        posted_max_tokens.append(json["max_tokens"])
+        return _FakeResp(429, headers={"Retry-After": "1.5"}, text="rate_limit_exceeded")
+
+    monkeypatch.setattr("app.agents.shared.llm_client.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("app.agents.shared.llm_client.httpx.AsyncClient.post", fake_post)
+
+    result = await _call_openai_compat(
+        provider="groq",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="test-key",
+        model="openai/gpt-oss-20b",
+        messages=[{"role": "user", "content": "hi"}],
+        temperature=0.2,
+        max_tokens=8192,
+    )
+    assert result is None
+    assert len(posted_max_tokens) == 2
+    assert all(tok <= 3500 for tok in posted_max_tokens)
+    assert sleeps == [1.5]
+
+
+@pytest.mark.asyncio
+async def test_sequential_itinerary_generation_merges_three_compact_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call_idx = 0
+    captured_max_tokens: list[int] = []
+    specs = [("Relaxed", "Food-led"), ("Balanced", "Culture-led"), ("Packed", "Adventure-led")]
+
+    async def seq_llm(*, system_prompt: str, user_prompt: str, max_tokens: int = 1500, **kwargs: Any) -> tuple[dict[str, Any], int, int]:
+        nonlocal call_idx
+        pace, theme = specs[call_idx]
+        call_idx += 1
+        captured_max_tokens.append(max_tokens)
+        return (
+            {
+                "option": {
+                    "id": f"seq-{call_idx}",
+                    "title": f"{pace} · {theme} Kyoto",
+                    "pace": pace,
+                    "theme": theme,
+                    "summary": f"Compact {pace} plan",
+                    "highlights": [f"Spot {call_idx}"],
+                    "estimated_daily_cost": 140,
+                    "days": [_make_day(d) for d in range(1, 4)],
+                }
+            },
+            50,
+            100,
+        )
+
+    monkeypatch.setattr("app.agents.action.itinerary_options.async_call_claude", seq_llm)
+
+    res = await generate_itinerary_options_sequential(
+        run_id="run-seq-1",
+        destination="Kyoto",
+        days=3,
+        interests=["food"],
+        budget_usd=1400,
+        budget_amount=1400,
+        budget_currency="USD",
+        daily_budget=150,
+        travel_style="balanced",
+        travelers=2,
+    )
+    assert call_idx == 3
+    assert all(t <= 2400 for t in captured_max_tokens)
+    assert len(res.options) == 3
+    assert res.used_fallback is False
+
+
+def test_degraded_retry_does_not_consume_refresh_and_503_does_not_increment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = _FakeSupabase()
+    monkeypatch.setattr(main_module, "get_supabase_admin_client", lambda: fake_db)
+    _override_auth(monkeypatch, "owner-deg")
+    itinerary_refresh_rate_limiter.reset()
+
+    # Seed degraded fallback run (1 option, refresh_count already at 5 to prove degraded retry ignores cap)
+    fallback_opt = _make_options_payload(days=3, prefix="fb")["options"][0]
+    fake_db.tables["agent_runs"].append(
+        {
+            "id": "run-deg-1",
+            "user_id": "owner-deg",
+            "prompt": "3-day trip from DEL to Tokyo",
+            "status": "completed",
+            "booked": False,
+            "metadata": {
+                "mode": "full",
+                "itinerary_options": [fallback_opt],
+                "selected_itinerary_id": fallback_opt["id"],
+                "itinerary_refresh_count": 5,
+                "itinerary_is_degraded": True,
+                "itinerary_generation_error": "AI itinerary generation hit an error",
+            },
+        }
+    )
+
+    # First test: 503 failure does NOT increment refresh_count
+    async def fail_llm(*args: Any, **kwargs: Any) -> tuple[dict[str, Any], int, int]:
+        return {}, 0, 0
+
+    monkeypatch.setattr("app.agents.action.itinerary_options.async_call_claude", fail_llm)
+    fail_resp = client.post("/runs/run-deg-1/itinerary-options/refresh")
+    assert fail_resp.status_code == 503
+    assert fake_db.tables["agent_runs"][0]["metadata"]["itinerary_refresh_count"] == 5
+
+    # Second test: degraded retry succeeds without consuming refresh_count and clears degraded flag
+    async def ok_llm(*args: Any, **kwargs: Any) -> tuple[dict[str, Any], int, int]:
+        return _make_options_payload(days=3, prefix="rec", title_suffix="Recovered"), 100, 200
+
+    monkeypatch.setattr("app.agents.action.itinerary_options.async_call_claude", ok_llm)
+    ok_resp = client.post("/runs/run-deg-1/itinerary-options/refresh")
+    assert ok_resp.status_code == 200
+    body = ok_resp.json()
+    assert len(body["itinerary_options"]) == 3
+    assert body["refresh_count"] == 5
+    stored_meta = fake_db.tables["agent_runs"][0]["metadata"]
+    assert stored_meta["itinerary_refresh_count"] == 5
+    assert stored_meta["itinerary_is_degraded"] is False

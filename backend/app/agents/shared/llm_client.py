@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from contextvars import ContextVar
 import json
 import logging
 import re
@@ -10,6 +12,11 @@ import httpx
 from app.settings import settings
 
 logger = logging.getLogger(__name__)
+_last_provider_var: ContextVar[str | None] = ContextVar("last_llm_provider", default=None)
+
+
+def get_last_llm_provider() -> str | None:
+    return _last_provider_var.get()
 
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 GROQ_BASE = "https://api.groq.com/openai/v1"
@@ -23,6 +30,23 @@ def _strip_markdown_fences(content: str) -> str:
     return cleaned.strip()
 
 
+def _parse_retry_after_seconds(response: httpx.Response) -> float:
+    """Parse Retry-After header or Groq rate-limit message wait duration (clamped 0.5..20s)."""
+    header_val = response.headers.get("retry-after") or response.headers.get("Retry-After")
+    if header_val:
+        try:
+            return min(20.0, max(0.5, float(header_val.strip())))
+        except ValueError:
+            pass
+    match = re.search(r"try again in\s+([0-9]+(?:\.[0-9]+)?)s", response.text, flags=re.IGNORECASE)
+    if match:
+        try:
+            return min(20.0, max(0.5, float(match.group(1))))
+        except ValueError:
+            pass
+    return 2.0
+
+
 async def _call_openai_compat(
     *,
     provider: str,
@@ -34,15 +58,16 @@ async def _call_openai_compat(
     max_tokens: int,
 ) -> tuple[dict[str, Any], int, int] | None:
     """Call an OpenAI-compatible chat completions endpoint and parse JSON output."""
+    effective_max_tokens = min(max_tokens, 3500) if provider == "groq" else max_tokens
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
-        "max_tokens": max(max_tokens, 4096) if provider == "groq" else max_tokens,
+        "max_tokens": effective_max_tokens,
         "temperature": temperature,
         "response_format": {"type": "json_object"},
     }
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=45) as client:
             response = await client.post(
                 f"{base_url}/chat/completions",
                 headers={
@@ -51,9 +76,26 @@ async def _call_openai_compat(
                 },
                 json=payload,
             )
+            if response.status_code == 429 and provider == "groq":
+                wait_seconds = _parse_retry_after_seconds(response)
+                logger.warning(
+                    "LLM RATE LIMITED | provider=%s | model=%s | status=429 | retry_after=%.2fs",
+                    provider,
+                    model,
+                    wait_seconds,
+                )
+                await asyncio.sleep(wait_seconds)
+                response = await client.post(
+                    f"{base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
             if not response.is_success and provider == "groq" and response.status_code == 400 and "json_validate_failed" in response.text:
                 retry_payload = {k: v for k, v in payload.items() if k != "response_format"}
-                retry_payload["max_tokens"] = max(int(payload.get("max_tokens", 4096)), 8192)
+                retry_payload["max_tokens"] = min(effective_max_tokens, 3500)
                 response = await client.post(
                     f"{base_url}/chat/completions",
                     headers={
@@ -63,13 +105,21 @@ async def _call_openai_compat(
                     json=retry_payload,
                 )
             if not response.is_success:
-                logger.error(
-                    "LLM CALL FAILED | provider=%s | model=%s | status=%s | body=%s",
-                    provider,
-                    model,
-                    response.status_code,
-                    response.text[:1000],
-                )
+                if response.status_code == 404:
+                    logger.error(
+                        "LLM MODEL NOT FOUND | provider=%s | model=%s | status=404 | body=%s",
+                        provider,
+                        model,
+                        response.text[:1000],
+                    )
+                else:
+                    logger.error(
+                        "LLM CALL FAILED | provider=%s | model=%s | status=%s | body=%s",
+                        provider,
+                        model,
+                        response.status_code,
+                        response.text[:1000],
+                    )
                 return None
             data = response.json()
     except Exception as exc:  # noqa: BLE001
@@ -156,11 +206,15 @@ async def async_call_claude(
             max_tokens=max_tokens,
         )
         if result is not None:
+            _last_provider_var.set("gemini")
+            logger.info("LLM CALL OK | provider=gemini | model=%s", gemini_model)
             return result
+        _last_provider_var.set("gemini_failed")
     else:
         logger.warning("GEMINI_API_KEY not set in .env; trying Groq fallback")
 
     if settings.groq_api_key:
+        _last_provider_var.set("groq")
         groq_result = await _call_openai_compat(
             provider="groq",
             base_url=GROQ_BASE,
@@ -171,6 +225,7 @@ async def async_call_claude(
             max_tokens=max_tokens,
         )
         if groq_result is not None:
+            logger.info("LLM CALL OK | provider=groq | model=%s", settings.groq_model)
             return groq_result
     else:
         logger.error("GROQ_API_KEY not set in .env; no fallback LLM available")

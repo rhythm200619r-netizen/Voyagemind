@@ -380,6 +380,11 @@ export default function TripDetailsPage() {
       ? Math.max(0, Math.floor(run.metadata.itinerary_refresh_count))
       : 0
   const itineraryGenError = asNonEmptyString(run?.metadata?.itinerary_generation_error)
+  const isItineraryDegraded = Boolean(
+    run?.metadata?.itinerary_is_degraded ||
+      itineraryGenError ||
+      (!isRunInProgress && itineraryOptions.length === 1),
+  )
   const rawBookedItinerary = run?.metadata?.booked_itinerary
   const bookedItineraryOption: ItineraryOption | null =
     rawBookedItinerary && typeof rawBookedItinerary === 'object' && typeof (rawBookedItinerary as ItineraryOption).id === 'string'
@@ -883,6 +888,7 @@ export default function TripDetailsPage() {
                 itinerary_options: res.itinerary_options,
                 selected_itinerary_id: res.selected_itinerary_id,
                 itinerary_refresh_count: res.refresh_count,
+                itinerary_is_degraded: false,
                 itinerary_generation_error: null,
               },
             }
@@ -1401,6 +1407,7 @@ export default function TripDetailsPage() {
             maxItineraryRefreshes={5}
             isSelectingItinerary={isSelectingItinerary}
             isRefreshingItinerary={isRefreshingItinerary}
+            isItineraryDegraded={isItineraryDegraded}
             itineraryError={itineraryActionError ?? itineraryGenError}
             isRunInProgress={isRunInProgress}
             isBooking={isBooking}

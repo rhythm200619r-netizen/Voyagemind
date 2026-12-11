@@ -1023,7 +1023,13 @@ async def refresh_itinerary_options(
         raise HTTPException(status_code=400, detail="Itinerary refresh is only supported for full-trip runs")
 
     initial_count = int(metadata.get("itinerary_refresh_count") or 0)
-    if initial_count >= MAX_ITINERARY_REFRESHES:
+    current_options = metadata.get("itinerary_options")
+    was_degraded = bool(
+        metadata.get("itinerary_is_degraded")
+        or metadata.get("itinerary_generation_error")
+        or (isinstance(current_options, list) and len(current_options) <= 1)
+    )
+    if not was_degraded and initial_count >= MAX_ITINERARY_REFRESHES:
         raise HTTPException(
             status_code=429,
             detail=f"Maximum {MAX_ITINERARY_REFRESHES} itinerary refreshes reached for this trip.",
@@ -1158,13 +1164,14 @@ async def refresh_itinerary_options(
                 detail="Itinerary options were already refreshed by a concurrent request. Please review the latest options.",
             )
 
-        next_count = latest_count + 1
+        next_count = latest_count if was_degraded else latest_count + 1
         updated_metadata = _merge_run_metadata(
             latest_meta,
             {
                 "itinerary_options": new_options,
                 "selected_itinerary_id": new_selected_id,
                 "itinerary_refresh_count": next_count,
+                "itinerary_is_degraded": False,
                 "itinerary_previous_titles": seen_titles[-30:],
                 "itinerary_generation_error": None,
             },

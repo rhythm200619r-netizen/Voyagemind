@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = ""
     
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-20b"
     rapidapi_key: str = ""
