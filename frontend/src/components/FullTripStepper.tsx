@@ -27,6 +27,8 @@ type FullTripStepperProps = {
   budgetUsd: number | null
   planSummary: string | null
   itinerary: ItineraryItem[] | null
+  destination?: string | null
+  onOpenDestinationGuide?: () => void
   renderFlightCard: (offer: FlightOfferRow) => ReactNode
   renderHotelCard: (offer: HotelOfferRow) => ReactNode
   onSelectItinerary: (optionId: string) => void
@@ -82,6 +84,8 @@ export default function FullTripStepper({
   budgetUsd,
   planSummary,
   itinerary,
+  destination = null,
+  onOpenDestinationGuide,
   renderFlightCard,
   renderHotelCard,
   onSelectItinerary,
@@ -661,6 +665,26 @@ export default function FullTripStepper({
                   ))}
                 </div>
               ) : null}
+            </div>
+          ) : null}
+
+          {destination && onOpenDestinationGuide ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-soft)] p-4">
+              <div>
+                <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-blue-600 dark:text-blue-400">
+                  Destination guide
+                </div>
+                <div className="mt-0.5 text-xs text-[color:var(--body-muted)]">
+                  Know before you go for {destination}: weather, transit, currency, daily costs &amp; entry basics.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenDestinationGuide}
+                className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[color:var(--page-text)] transition hover:border-blue-400/60"
+              >
+                View destination guide
+              </button>
             </div>
           ) : null}
 

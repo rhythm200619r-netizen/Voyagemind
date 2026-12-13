@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { useAuth } from '../auth/AuthContext'
-import { getUserPreferences, updateHomeCity } from '../lib/api'
+import { getUserPreferences, updateHomeCity, updatePassportCountry } from '../lib/api'
 import { detectCurrentCityLabel } from '../lib/nearestCity'
 import { supabase, supabaseConfigError } from '../supabase'
 
@@ -34,6 +34,12 @@ export default function PersonalInfoPage() {
   const [isLocatingHomeCity, setIsLocatingHomeCity] = useState(false)
   const [homeCityError, setHomeCityError] = useState<string | null>(null)
   const [homeCityNotice, setHomeCityNotice] = useState<string | null>(null)
+
+  const [passportInput, setPassportInput] = useState('')
+  const [savedPassport, setSavedPassport] = useState<string | null>(null)
+  const [isSavingPassport, setIsSavingPassport] = useState(false)
+  const [passportError, setPassportError] = useState<string | null>(null)
+  const [passportNotice, setPassportNotice] = useState<string | null>(null)
 
   const memberSince = useMemo(() => {
     if (!user?.created_at) return 'Unknown'
@@ -70,7 +76,7 @@ export default function PersonalInfoPage() {
         if (!prefError && prefRows) {
           const dnaKeys = prefRows
             .map((row) => row.preference_key)
-            .filter((key): key is string => Boolean(key) && key !== 'home_city')
+            .filter((key): key is string => Boolean(key) && key !== 'home_city' && key !== 'passport_country')
           setPreferenceCount(new Set(dnaKeys).size)
         }
       } finally {
@@ -91,6 +97,8 @@ export default function PersonalInfoPage() {
         if (!active) return
         setSavedHomeCity(res.home_city ?? null)
         setHomeCityInput(res.home_city ?? '')
+        setSavedPassport(res.passport_country ?? null)
+        setPassportInput(res.passport_country ?? '')
       } catch {
         // Keep form usable even if backend is offline
       } finally {
@@ -150,6 +158,40 @@ export default function PersonalInfoPage() {
       )
     } finally {
       setIsLocatingHomeCity(false)
+    }
+  }
+
+  async function handleSavePassport(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setPassportError(null)
+    setPassportNotice(null)
+    const trimmed = passportInput.trim()
+    setIsSavingPassport(true)
+    try {
+      const updated = await updatePassportCountry(trimmed || null)
+      setSavedPassport(updated.passport_country)
+      setPassportInput(updated.passport_country ?? '')
+      setPassportNotice(updated.passport_country ? 'Passport country saved.' : 'Passport country cleared.')
+    } catch (err) {
+      setPassportError(err instanceof Error ? err.message : 'Unable to update passport country.')
+    } finally {
+      setIsSavingPassport(false)
+    }
+  }
+
+  async function handleClearPassport() {
+    setPassportError(null)
+    setPassportNotice(null)
+    setIsSavingPassport(true)
+    try {
+      await updatePassportCountry(null)
+      setSavedPassport(null)
+      setPassportInput('')
+      setPassportNotice('Passport country cleared.')
+    } catch (err) {
+      setPassportError(err instanceof Error ? err.message : 'Unable to clear passport country.')
+    } finally {
+      setIsSavingPassport(false)
     }
   }
 
@@ -305,6 +347,58 @@ export default function PersonalInfoPage() {
           ) : null}
           {homeCityNotice ? (
             <p className="text-sm text-emerald-600 dark:text-emerald-400">{homeCityNotice}</p>
+          ) : null}
+        </form>
+
+        <form className="mt-6 grid gap-4 border-t border-[var(--surface-border)] pt-6 md:max-w-xl" onSubmit={handleSavePassport}>
+          <label className="grid gap-1.5 text-sm">
+            <span className="font-medium text-[color:var(--body-muted)]">Passport country</span>
+            <input
+              id="personal-passport-country"
+              type="text"
+              className="vm-field px-3.5 py-2.5 text-sm"
+              value={passportInput}
+              onChange={(e) => {
+                setPassportError(null)
+                setPassportNotice(null)
+                setPassportInput(e.target.value)
+              }}
+              placeholder={isLoadingHomeCity ? 'Loading…' : 'e.g. India, United States, Canada'}
+              maxLength={80}
+              disabled={isLoadingHomeCity}
+            />
+            <span className="text-xs text-[color:var(--body-muted)]">
+              Optional. Used only to tailor destination visa &amp; entry notes; excluded from Travel DNA.
+            </span>
+          </label>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={isSavingPassport || isLoadingHomeCity}
+              className="vm-primary-button rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
+            >
+              {isSavingPassport ? 'Saving…' : 'Save passport country'}
+            </button>
+            {savedPassport ? (
+              <button
+                type="button"
+                onClick={() => void handleClearPassport()}
+                disabled={isSavingPassport}
+                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-[color:var(--page-text)] transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
+
+          {passportError ? (
+            <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+              {passportError}
+            </p>
+          ) : null}
+          {passportNotice ? (
+            <p className="text-sm text-emerald-600 dark:text-emerald-400">{passportNotice}</p>
           ) : null}
         </form>
       </section>

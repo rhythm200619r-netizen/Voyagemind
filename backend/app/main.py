@@ -20,6 +20,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.agents.action.destination_guide import (
+    DestinationGuideResponse,
+    get_or_generate_destination_guide,
+    parse_month_or_season,
+    sanitize_destination,
+    sanitize_passport_country,
+)
 from app.agents.action.flight_action import _estimated_flights
 from app.agents.action.hotel_action import _estimated_hotels
 from app.agents.action.itinerary_options import generate_itinerary_options
@@ -52,6 +59,7 @@ BookingMode = Literal["flights", "stays", "full"]
 
 preview_rate_limiter = InMemoryRateLimiter(max_requests=30, window_seconds=60.0)
 itinerary_refresh_rate_limiter = InMemoryRateLimiter(max_requests=10, window_seconds=60.0)
+destination_guide_rate_limiter = InMemoryRateLimiter(max_requests=10, window_seconds=60.0)
 MAX_ITINERARY_REFRESHES = 5
 _itinerary_refresh_locks: dict[str, asyncio.Lock] = {}
 
@@ -120,10 +128,11 @@ class CreateRunRequest(BaseModel):
 
 class UpdatePreferencesRequest(BaseModel):
     home_city: str | None = None
+    passport_country: str | None = None
 
-    @field_validator("home_city")
+    @field_validator("home_city", "passport_country")
     @classmethod
-    def validate_home_city(cls, value: str | None) -> str | None:
+    def validate_preference_location(cls, value: str | None) -> str | None:
         return sanitize_origin(value)
 
 
@@ -1245,6 +1254,7 @@ def get_user_preferences(authorization: str | None = Header(default=None)) -> di
 
     preferences: dict[str, str] = {}
     home_city: str | None = None
+    passport_country: str | None = None
 
     if res.data:
         # Group by preference_key, keeping most recent value
@@ -1257,12 +1267,15 @@ def get_user_preferences(authorization: str | None = Header(default=None)) -> di
             val = row.get("preference_value", "")
             if key == "home_city":
                 home_city = val or None
+            elif key == "passport_country":
+                passport_country = val or None
             elif key not in NON_TRAVEL_DNA_PREFERENCE_KEYS:
                 preferences[key] = val
 
     return {
         "preferences": preferences,
         "home_city": home_city,
+        "passport_country": passport_country,
         "trips_count": trips_count,
     }
 
@@ -1272,7 +1285,7 @@ def update_user_preferences(
     req: UpdatePreferencesRequest,
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    """Save or clear the authenticated user's home_city preference."""
+    """Save or clear the authenticated user's home_city and/or passport_country preference."""
     user_id = _get_user_id_from_auth_header(authorization)
 
     try:
@@ -1280,25 +1293,113 @@ def update_user_preferences(
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    if req.home_city:
-        row = {
-            "user_id": user_id,
-            "preference_key": "home_city",
-            "preference_value": req.home_city,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-            "metadata": {"source": "profile"},
-        }
-        supabase.table("user_preferences").upsert(row, on_conflict="user_id,preference_key").execute()
-    else:
-        (
-            supabase.table("user_preferences")
-            .delete()
-            .eq("user_id", user_id)
-            .eq("preference_key", "home_city")
-            .execute()
-        )
+    fields_set = req.model_fields_set
+    update_home = "home_city" in fields_set or "passport_country" not in fields_set
+    update_passport = "passport_country" in fields_set
+    now_iso = datetime.now(timezone.utc).isoformat()
+    result: dict[str, Any] = {}
 
-    return {"home_city": req.home_city}
+    if update_home:
+        if req.home_city:
+            supabase.table("user_preferences").upsert(
+                {
+                    "user_id": user_id,
+                    "preference_key": "home_city",
+                    "preference_value": req.home_city,
+                    "updated_at": now_iso,
+                    "metadata": {"source": "profile"},
+                },
+                on_conflict="user_id,preference_key",
+            ).execute()
+        else:
+            (
+                supabase.table("user_preferences")
+                .delete()
+                .eq("user_id", user_id)
+                .eq("preference_key", "home_city")
+                .execute()
+            )
+        result["home_city"] = req.home_city
+
+    if update_passport:
+        if req.passport_country:
+            supabase.table("user_preferences").upsert(
+                {
+                    "user_id": user_id,
+                    "preference_key": "passport_country",
+                    "preference_value": req.passport_country,
+                    "updated_at": now_iso,
+                    "metadata": {"source": "profile"},
+                },
+                on_conflict="user_id,preference_key",
+            ).execute()
+        else:
+            (
+                supabase.table("user_preferences")
+                .delete()
+                .eq("user_id", user_id)
+                .eq("preference_key", "passport_country")
+                .execute()
+            )
+        result["passport_country"] = req.passport_country
+
+    return result
+
+
+@app.get("/destinations/guide", response_model=DestinationGuideResponse)
+async def get_destination_guide(
+    destination: str = Query(..., min_length=1, max_length=120),
+    month: str | None = Query(default=None, max_length=32),
+    passport: str | None = Query(default=None, max_length=120),
+    authorization: str | None = Header(default=None),
+) -> DestinationGuideResponse:
+    user_id = _get_user_id_from_auth_header(authorization)
+    destination_guide_rate_limiter.check_and_record(user_id)
+
+    try:
+        clean_dest = sanitize_destination(destination)
+        parse_month_or_season(month)
+        clean_passport = sanitize_passport_country(passport) if passport else None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    supabase: Any | None = None
+    try:
+        supabase = get_supabase_admin_client()
+    except RuntimeError:
+        supabase = None
+
+    if clean_passport is None and supabase is not None:
+        try:
+            pref_res = (
+                supabase.table("user_preferences")
+                .select("preference_value")
+                .eq("user_id", user_id)
+                .eq("preference_key", "passport_country")
+                .maybe_single()
+                .execute()
+            )
+            if pref_res.data and isinstance(pref_res.data.get("preference_value"), str):
+                raw_saved = pref_res.data["preference_value"].strip()
+                if raw_saved:
+                    clean_passport = sanitize_passport_country(raw_saved)
+        except Exception:
+            clean_passport = None
+
+    try:
+        return await get_or_generate_destination_guide(
+            destination=clean_dest,
+            month_or_season=month,
+            passport_country=clean_passport,
+            supabase=supabase,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=503,
+            detail="Destination guide is temporarily unavailable. Please try again.",
+        ) from exc
 
 
 def _placeholder_embedding_1536(text: str) -> list[float]:

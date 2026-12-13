@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-20b"
+    tavily_api_key: str = ""
     rapidapi_key: str = ""
 
     # FX rates expressed as currency units per 1 USD (used for non-USD budget normalization).

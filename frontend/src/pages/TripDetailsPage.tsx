@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import AgentEventFeed from '../components/AgentEventFeed'
 import CrossSellModal from '../components/CrossSellModal'
+import DestinationGuideCard from '../components/DestinationGuideCard'
 import FullTripStepper, { type StepperStep } from '../components/FullTripStepper'
 import {
   bookRun,
@@ -111,6 +112,7 @@ export default function TripDetailsPage() {
   const [isSelectingItinerary, setIsSelectingItinerary] = useState(false)
   const [isRefreshingItinerary, setIsRefreshingItinerary] = useState(false)
   const [itineraryActionError, setItineraryActionError] = useState<string | null>(null)
+  const [forceGuideExpandSignal, setForceGuideExpandSignal] = useState(0)
 
   const channelRef = useRef<RealtimeChannel | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -1417,6 +1419,13 @@ export default function TripDetailsPage() {
             budgetUsd={budgetUsd}
             planSummary={planSummary}
             itinerary={itinerarySummary}
+            destination={crossSellDestination}
+            onOpenDestinationGuide={() => {
+              setForceGuideExpandSignal((n) => n + 1)
+              window.setTimeout(() => {
+                document.getElementById('destination-guide-section')?.scrollIntoView({ behavior: 'smooth' })
+              }, 50)
+            }}
             renderFlightCard={renderFlightCard}
             renderHotelCard={renderHotelCard}
             onSelectItinerary={(optionId) => {
@@ -1586,6 +1595,18 @@ export default function TripDetailsPage() {
           </>
         )}
       </section>
+      ) : null}
+
+      {run && crossSellDestination ? (
+        <DestinationGuideCard
+          destination={crossSellDestination}
+          month={(() => {
+            const match = crossSellDepartDate ? /^\d{4}-(\d{2})-\d{2}/.exec(crossSellDepartDate) : null
+            return match ? Number(match[1]) : null
+          })()}
+          isBackendOffline={isBackendOffline}
+          forceExpandSignal={forceGuideExpandSignal}
+        />
       ) : null}
 
       {bookingMode === 'flights' || bookingMode === 'stays' ? (

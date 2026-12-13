@@ -22,7 +22,7 @@ from app.agents.shared.events import AgentEvent
 from app.agents.memory.base import MemoryModule
 from app.agents.shared.module_mapping import module_for_agent
 
-NON_TRAVEL_DNA_PREFERENCE_KEYS = frozenset({"home_city"})
+NON_TRAVEL_DNA_PREFERENCE_KEYS = frozenset({"home_city", "passport_country"})
 
 
 def _extract_preferences_with_llm(result_payload: dict[str, Any]) -> dict[str, str]:

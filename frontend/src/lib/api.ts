@@ -51,6 +51,7 @@ export type RunPreviewResponse = {
 export type UserPreferencesResponse = {
   preferences: Record<string, string>
   home_city: string | null
+  passport_country: string | null
   trips_count: number
 }
 
@@ -562,4 +563,98 @@ export async function refreshItineraryOptions(
   }
 
   return (await resp.json()) as RefreshItineraryOptionsResponse
+}
+
+export type GuideSource = {
+  title: string
+  url: string
+}
+
+export type DestinationGuideData = {
+  destination: string
+  season: string
+  month: number | null
+  best_time_and_weather: string
+  getting_around: string
+  money: string
+  safety_and_culture: string
+  daily_costs: {
+    budget: string
+    mid: string
+    high: string
+  }
+  local_tips: string[]
+  visa: {
+    summary: string
+    verification_note: string
+    requires_passport_country: boolean
+    grounded: boolean
+    sources: GuideSource[]
+    generated_at: string
+  }
+  sources: GuideSource[]
+  grounded: boolean
+  grounding_label: string
+  generated_at: string
+  cached: boolean
+}
+
+export async function updatePassportCountry(
+  passportCountry: string | null,
+): Promise<{ passport_country: string | null }> {
+  const token = await getAuthToken()
+  if (!token) {
+    throw new Error('Authentication required')
+  }
+
+  const resp = await fetch(`${API_URL}/users/me/preferences`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      passport_country: passportCountry?.trim() ? passportCountry.trim() : null,
+    }),
+  })
+
+  if (!resp.ok) {
+    const text = await resp.text()
+    throw new ApiHttpError(resp.status, text)
+  }
+
+  return (await resp.json()) as { passport_country: string | null }
+}
+
+export async function getDestinationGuide(params: {
+  destination: string
+  month?: number | string | null
+  passport?: string | null
+}): Promise<DestinationGuideData> {
+  const token = await getAuthToken()
+  if (!token) {
+    throw new Error('Authentication required')
+  }
+
+  const qs = new URLSearchParams()
+  qs.set('destination', params.destination)
+  if (params.month !== undefined && params.month !== null && String(params.month).trim()) {
+    qs.set('month', String(params.month).trim())
+  }
+  if (params.passport?.trim()) {
+    qs.set('passport', params.passport.trim())
+  }
+
+  const resp = await fetch(`${API_URL}/destinations/guide?${qs.toString()}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  if (!resp.ok) {
+    const text = await resp.text()
+    throw new ApiHttpError(resp.status, text)
+  }
+
+  return (await resp.json()) as DestinationGuideData
 }
