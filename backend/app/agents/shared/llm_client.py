@@ -76,6 +76,21 @@ async def _call_openai_compat(
                 },
                 json=payload,
             )
+            if response.status_code == 503 and provider == "gemini":
+                logger.warning(
+                    "LLM TRANSIENT 503 | provider=%s | model=%s | retrying_in=1.0s",
+                    provider,
+                    model,
+                )
+                await asyncio.sleep(1.0)
+                response = await client.post(
+                    f"{base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
             if response.status_code == 429 and provider == "groq":
                 wait_seconds = _parse_retry_after_seconds(response)
                 logger.warning(

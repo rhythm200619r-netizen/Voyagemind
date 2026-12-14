@@ -6,18 +6,24 @@ import re
 from typing import Any
 import unicodedata
 
+_IN_DATE_OR_MONTH = (
+    r"in\s+(?:\d|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
+    r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
+    r"nov(?:ember)?|dec(?:ember)?)\b"
+)
+
 _CLAUSE_END = (
     r"(?=\s+(?:depart(?:ure)?|return(?:ing)?|check-?in|check-?out|"
-    r"for\s+\d+\s+(?:travelers?|travellers?|guests?|adults?|people|persons?)|"
-    r"under|within|below|max(?:imum)?|budget|around|approx(?:imately)?|"
-    r"up\s*to|upto|focused\s+on|with\s+vibes?)\b|[,.;]|$)"
+    r"for|focus(?:ed)?|with|under|within|below|max(?:imum)?|budget|"
+    rf"around|approx(?:imately)?|up\s*to|upto|on|{_IN_DATE_OR_MONTH})\b|"
+    r"[,;]|(?<!\bSt)\.(?=\s|$)|$)"
 )
 
 _TRIP_CLAUSE_END = (
     r"(?=\s+(?:from|depart(?:ure)?|return(?:ing)?|check-?in|check-?out|"
-    r"for\s+\d+\s+(?:travelers?|travellers?|guests?|adults?|people|persons?)|"
-    r"under|within|below|max(?:imum)?|budget|around|approx(?:imately)?|"
-    r"up\s*to|upto|focused\s+on|with\s+vibes?)\b|[,.;]|$)"
+    r"for|focus(?:ed)?|with|under|within|below|max(?:imum)?|budget|"
+    rf"around|approx(?:imately)?|up\s*to|upto|on|{_IN_DATE_OR_MONTH})\b|"
+    r"[,;]|(?<!\bSt)\.(?=\s|$)|$)"
 )
 
 _FROM_TO_RE = re.compile(

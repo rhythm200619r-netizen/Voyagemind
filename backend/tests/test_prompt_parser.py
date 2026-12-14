@@ -147,3 +147,45 @@ async def test_prompt_profiler_deterministic_wins_llm_fills_gaps(
     assert constraints.interests == ["Business"]
     assert constraints.intent_flags["travel_style"] == "efficient"
     assert [e["event_type"] for e in memory.events] == ["profiling_complete"]
+
+
+def test_parse_tokyo_for_food_and_museums_stops_at_connector() -> None:
+    parsed = parse_prompt_fields("Plan a 3-day trip to Tokyo for food and museums under $1200")
+    assert parsed.destination == "Tokyo"
+    assert parsed.days == 3
+
+
+@pytest.mark.parametrize(
+    "city",
+    [
+        "New York",
+        "Rio de Janeiro",
+        "Kuala Lumpur",
+        "Las Vegas",
+        "Ho Chi Minh City",
+        "St. Petersburg",
+    ],
+)
+def test_parse_multiword_and_abbreviated_destinations(city: str) -> None:
+    parsed = parse_prompt_fields(f"Plan a 4-day trip to {city} for culture under $1800")
+    assert parsed.destination == city
+
+
+def test_parse_trip_to_dubai_from_mumbai_and_templated_from_del_to_lon() -> None:
+    dubai = parse_prompt_fields("trip to Dubai from Mumbai on December 20")
+    assert dubai.destination == "Dubai"
+    assert dubai.origin == "Mumbai"
+
+    templated = parse_prompt_fields(
+        "Plan a trip from DEL to LON depart 2026-12-20 return 2026-12-24 for 1 travelers under $500 focused on Business"
+    )
+    assert templated.origin == "DEL"
+    assert templated.destination == "LON"
+    assert templated.interests == ["Business"]
+
+
+def test_parse_destination_stops_at_in_month_and_comma() -> None:
+    in_month = parse_prompt_fields("Plan a 5-day trip to Kyoto in April under $2000")
+    assert in_month.destination == "Kyoto"
+    with_comma = parse_prompt_fields("Plan a 3-day trip to Paris, with museums and cafes.")
+    assert with_comma.destination == "Paris"

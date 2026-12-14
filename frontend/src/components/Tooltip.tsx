@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, cloneElement, ReactElement } from 'react'
+import { useState, useRef, useMemo, cloneElement, ReactElement, type Ref } from 'react'
 import {
   useFloating,
   autoUpdate,
@@ -10,10 +10,10 @@ import {
   useFocus,
   useRole,
   useInteractions,
+  useMergeRefs,
   FloatingPortal,
   Placement
 } from '@floating-ui/react'
-import { AnimatePresence, motion } from 'framer-motion'
 
 interface TooltipProps {
   children: ReactElement
@@ -64,38 +64,38 @@ export default function Tooltip({
     }[context.placement.split('-')[0]] as string
   }, [context.placement])
 
+  const childRef = (children as ReactElement & { ref?: Ref<unknown> }).ref
+  const mergedRef = useMergeRefs([refs.setReference, childRef])
+  const referenceProps = getReferenceProps(
+    children.props && typeof children.props === 'object' ? (children.props as Record<string, unknown>) : {},
+  )
+
   return (
     <>
-      {cloneElement(children, getReferenceProps({
-        ref: refs.setReference,
-        ...children.props,
-      }))}
+      {cloneElement(children, {
+        ...referenceProps,
+        ref: mergedRef,
+      })}
       <FloatingPortal>
-        <AnimatePresence>
-          {isOpen && (
-            <motion.div
-              ref={refs.setFloating}
-              style={floatingStyles}
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ duration: 0.12, ease: 'easeOut' }}
-              className="z-[100] pointer-events-none rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-50 shadow-lg backdrop-blur-md dark:border-slate-400/25 dark:bg-[#111B33]"
-              {...getFloatingProps()}
-            >
-              {label}
-              <div
-                ref={arrowRef}
-                className="absolute h-2 w-2 rotate-45 border-b border-r border-slate-800 bg-slate-900 dark:border-slate-400/25 dark:bg-[#111B33]"
-                style={{
-                  left: arrowX != null ? `${arrowX}px` : '',
-                  top: arrowY != null ? `${arrowY}px` : '',
-                  [staticSide]: '-4.5px',
-                }}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {isOpen ? (
+          <div
+            ref={refs.setFloating}
+            style={floatingStyles}
+            className="z-[100] pointer-events-none rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-50 shadow-lg backdrop-blur-md transition-opacity duration-150 dark:border-slate-400/25 dark:bg-[#111B33]"
+            {...getFloatingProps()}
+          >
+            {label}
+            <div
+              ref={arrowRef}
+              className="absolute h-2 w-2 rotate-45 border-b border-r border-slate-800 bg-slate-900 dark:border-slate-400/25 dark:bg-[#111B33]"
+              style={{
+                left: arrowX != null ? `${arrowX}px` : '',
+                top: arrowY != null ? `${arrowY}px` : '',
+                [staticSide]: '-4.5px',
+              }}
+            />
+          </div>
+        ) : null}
       </FloatingPortal>
     </>
   )

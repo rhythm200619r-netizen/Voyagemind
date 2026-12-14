@@ -447,7 +447,10 @@ export default function TripDetailsPage() {
         : 1
 
   const updateStepperParams = useCallback(
-    (next: { step?: StepperStep; flight?: string | null; hotel?: string | null; itin?: string | null }) => {
+    (
+      next: { step?: StepperStep; flight?: string | null; hotel?: string | null; itin?: string | null },
+      options?: { pushHistory?: boolean },
+    ) => {
       setSearchParams(
         (prev) => {
           const nextParams = new URLSearchParams(prev)
@@ -468,7 +471,7 @@ export default function TripDetailsPage() {
           }
           return nextParams
         },
-        { replace: true },
+        { replace: !options?.pushHistory },
       )
     },
     [setSearchParams],
@@ -1436,7 +1439,7 @@ export default function TripDetailsPage() {
             }}
             onStepChange={(nextStep) => {
               setBookingError(null)
-              updateStepperParams({ step: nextStep })
+              updateStepperParams({ step: nextStep }, { pushHistory: true })
             }}
             onConfirmBooking={() => {
               void handleBookTrip()
