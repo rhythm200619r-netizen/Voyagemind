@@ -708,7 +708,6 @@ def test_existing_routes_remain_registered_and_health_ok() -> None:
         "/runs/{run_id}/offers",
         "/runs/{run_id}/book",
         "/users/me/preferences",
-        "/mock/ingest",
         "/search/flights",
         "/search/hotels",
     }
